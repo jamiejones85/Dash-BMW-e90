@@ -1,8 +1,8 @@
-"""Общий conftest: инструменты в tools/ — плоские скрипты без __init__.py
-(это намеренно: ими пользуются и как CLI, и как библиотекой через
-`python3 script.py` / `from script import func`). Чтобы их можно было
-импортировать в тестах без переустановки пакета, добавляем нужные каталоги
-в sys.path здесь, один раз для всей сессии pytest.
+"""Shared conftest: tools in tools/ are flat scripts without __init__.py
+(this is intentional: they are used both as CLIs and as libraries via
+`python3 script.py` / `from script import func`). To make them importable
+in tests without reinstalling a package, add the needed directories to
+sys.path here once for the entire pytest session.
 """
 import sys
 from pathlib import Path

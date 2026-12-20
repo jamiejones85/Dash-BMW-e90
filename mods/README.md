@@ -1,49 +1,50 @@
-# Кастомные модули прошивки BMW E90 (DKOML2)
+# Custom Firmware Modules for BMW E90 (DKOML2)
 
-В этом каталоге размещаются ассемблерные модули модификации функционала приборной панели.
+This directory contains assembly modules that modify instrument cluster functionality.
 
 > [!CAUTION]
-> **Непроверенные черновики (аудит 2026-10-24).** `mod_shiftlight.asm` и
-> `mod_telemetry.asm` — черновики идей, **не подтверждённые дизассемблером и
-> частично опровергнутые**: семантика `0xFF2843` не проверена; пороги RPM в
-> разделах ниже **выдуманы** (в образе таких констант нет, и значения в этом
-> README даже расходятся с теми, что в `mod_shiftlight.asm`); хук
-> `0xFDC1CD` телеметрии попадает в середину инструкции; `RAM_COOLANT_TEMP =
-> 0x1016` неверен (проверенный источник ОЖ — `RAM[0x413A]`). Эти модули
-> **удалены из `tools/patcher/kombi_patcher.py`** (коммит `7f9914b`) и не
-> должны заливаться. Вердикты по пунктам — `docs/research/AUDIT_2026-10.md`.
-> Числа RPM/адреса ниже оставлены как есть **только как черновик замысла**,
-> а не как факт. Модуль `mod_drive_gears.asm` (8-я передача) — единственный с
-> проверенными байтами, и только для образа `9283870A`.
+> **Unverified drafts (2026-10-24 audit).** `mod_shiftlight.asm` and
+> `mod_telemetry.asm` are idea drafts that are **not confirmed by disassembly and
+> are partially disproven**: the semantics of `0xFF2843` are unverified; the RPM
+> thresholds in the sections below are **made up** (no such constants exist in
+> the image, and the values in this README even disagree with those in
+> `mod_shiftlight.asm`); the telemetry hook `0xFDC1CD` lands in the middle of an
+> instruction; `RAM_COOLANT_TEMP = 0x1016` is wrong (the verified coolant temp
+> source is `RAM[0x413A]`). These modules were **removed from
+> `tools/patcher/kombi_patcher.py`** (commit `7f9914b`) and must not be flashed.
+> Item-by-item verdicts are in `docs/research/AUDIT_2026-10.md`.
+> The RPM numbers and addresses below are left as-is **only as a design draft**,
+> not as fact. The `mod_drive_gears.asm` module (8th gear) is the only one with
+> verified bytes, and only for the `9283870A` image.
 
 ---
 
-## 1. Модуль `mod_shiftlight.asm` (Shift-Light на лампах ACC)
+## 1. Module `mod_shiftlight.asm` (Shift-Light on ACC Lamps)
 
-### Размещение в памяти
-* **Базовый адрес:** `0xFB9FF0` (начало свободного кармана H2 в банке `0xFB`, размер окна — 8 208 байт).
-* **Стек вызовов:** использует штатные подпрограммы приборки:
-  * `CALLP [0xFD47ED]` — включение/выключение силуэта автомобиля ACC (`ID = 0x24`).
-  * `CALLP [0xFF2843]` — прямое управление шкалой полосок дистанции ACC `(level 0..4, max 4)`.
+### Memory Placement
+* **Base address:** `0xFB9FF0` (start of free pocket H2 in bank `0xFB`, window size — 8,208 bytes).
+* **Call stack:** uses stock cluster subroutines:
+  * `CALLP [0xFD47ED]` — toggle the ACC car silhouette (`ID = 0x24`).
+  * `CALLP [0xFF2843]` — direct control of the ACC distance bar scale `(level 0..4, max 4)`.
 
-### Логика работы
-1. Модуль вызывается из регулярного цикла таймера дисплея (период 20–50 мс).
-2. Проверяет первый символ режима коробки в `RAM [0x0B2A]`: если режим не `M` (ASCII `0x4D`), полоски не зажигаются.
-3. При активном режиме `M` сравнивает текущие обороты:
-   * `< 5000 RPM`: полоски выключены.
-   * `5000 – 5499 RPM`: 1 полоска.
-   * `5500 – 5999 RPM`: 2 полоски.
-   * `6000 – 6199 RPM`: 3 полоски + силуэт машины ACC.
-   * `≥ 6200 RPM`: стробоскоп (инверсия байта `RAM [0x0EB4]` на каждом вызове с миганием всеми 4 полосками).
+### Operation Logic
+1. The module is called from the regular display timer loop (period 20–50 ms).
+2. Checks the first character of the gearbox mode in `RAM [0x0B2A]`: if the mode is not `M` (ASCII `0x4D`), the bars are not lit.
+3. When mode `M` is active, compares the current RPM:
+   * `< 5000 RPM`: bars off.
+   * `5000 – 5499 RPM`: 1 bar.
+   * `5500 – 5999 RPM`: 2 bars.
+   * `6000 – 6199 RPM`: 3 bars + ACC car silhouette.
+   * `≥ 6200 RPM`: strobe (inverts byte `RAM [0x0EB4]` on each call, flashing all 4 bars).
 
 ---
 
-## 2. Модуль `mod_drive_gears.asm` (Отображение D1..D8)
+## 2. Module `mod_drive_gears.asm` (D1..D8 Display)
 
-Патч штатной процедуры `0xFB98D0` / `0xFB9950`:
-1. **Снятие ограничения 7 передач:**
-   * Адрес `0xFB9958`: заменить опкод `D7` (`MOVN A, #7`) на `D8` (`MOVN A, #8`).
-2. **Символ 8-й передачи в знакогенераторе:**
-   * Адрес `0xF83DEE`: заменить байт `0x20` (пробел) на `0x38` (ASCII `'8'`).
-3. **Вывод ступени в режиме D:**
-   * В процедуре `0xFB98D0` второй байт `RAM [0x0B2B]` не затирается пробелом, а заполняется текущей ступенью из CAN-пакета `0x1D2`.
+Patch to the stock procedure `0xFB98D0` / `0xFB9950`:
+1. **Removing the 7-gear limit:**
+   * Address `0xFB9958`: replace opcode `D7` (`MOVN A, #7`) with `D8` (`MOVN A, #8`).
+2. **8th gear glyph in the character generator:**
+   * Address `0xF83DEE`: replace byte `0x20` (space) with `0x38` (ASCII `'8'`).
+3. **Displaying the gear number in D mode:**
+   * In procedure `0xFB98D0`, the second byte `RAM [0x0B2B]` is not overwritten with a space, and is instead filled with the current gear from CAN frame `0x1D2`.

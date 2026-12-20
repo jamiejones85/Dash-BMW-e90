@@ -1,5 +1,5 @@
-"""parse_ihex не проверяет чексуммы записей (см. сам модуль) — поэтому в
-тестовых файлах контрольный байт произвольный, важны только length/addr/type/payload.
+"""parse_ihex does not verify record checksums (see the module itself) — so in
+test files the checksum byte is arbitrary; only length/addr/type/payload matter.
 """
 from parse_ihex import get_segments, parse_ihex
 
@@ -43,7 +43,7 @@ def test_eof_record_stops_parsing(tmp_path):
         [
             ":02000000AABB00",
             ":00000001FF",  # EOF
-            ":0200100011220C",  # должна быть проигнорирована
+            ":0200100011220C",  # must be ignored
         ],
     )
 

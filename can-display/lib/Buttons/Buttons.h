@@ -2,16 +2,16 @@
 
 #include <stdint.h>
 
-// Антидребезг + распознавание короткого/длинного нажатия.
-// Чистая логика: на вход подаётся уже считанный уровень и время в мс.
+// Debounce + short/long press detection.
+// Pure logic: takes an already-read logic level and timestamp in ms.
 //
-// TTP-223 в режиме по умолчанию сам даёт довольно чистый фронт, но при
-// длинных проводах DuPont наводки реальны, поэтому дебаунс оставлен.
+// In its default mode, the TTP-223 already produces a fairly clean edge,
+// but noise pickup over long DuPont wires is real, so debounce is kept.
 
 enum class BtnEvent : uint8_t {
   None = 0,
-  Click,      // отпущена раньше LONG_MS
-  LongPress,  // удержана LONG_MS, выдаётся один раз, не дожидаясь отпускания
+  Click,      // released before LONG_MS
+  LongPress,  // held for LONG_MS; fired once without waiting for release
 };
 
 class Button {
@@ -19,7 +19,7 @@ class Button {
   static const uint32_t DEBOUNCE_MS = 25;
   static const uint32_t LONG_MS = 600;
 
-  // level — текущий логический уровень (у TTP-223 нажатие = true).
+  // level — current logic level (for TTP-223, pressed = true).
   BtnEvent update(bool level, uint32_t now_ms);
 
   bool pressed() const { return stable_; }

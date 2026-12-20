@@ -12,7 +12,7 @@ def test_dump_flat_fills_gaps_with_ff(tmp_path):
     data = out.read_bytes()
     assert data[0:2] == b"\xAA\xBB"
     assert data[0x10:0x12] == b"\x11\x22"
-    # промежуток между записями заполнен 0xFF (конвенция "стёртого" флеша)
+    # gap between records is filled with 0xFF (erased flash convention)
     assert data[2] == 0xFF
     assert data[0x0F] == 0xFF
 

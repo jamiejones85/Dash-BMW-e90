@@ -7,7 +7,7 @@ static BtnLearn L;
 void setUp() { L.reset(); }
 void tearDown() {}
 
-// Кадр кнопок MFL по DBC: 0x1D6, два байта. Telephone — бит 0 байта 0.
+// MFL button frame per DBC: 0x1D6, two bytes. Telephone is bit 0 of byte 0.
 static const uint16_t MFL = 0x1D6;
 
 static void feed_baseline(uint8_t times) {
@@ -17,7 +17,7 @@ static void feed_baseline(uint8_t times) {
 
 static void test_finds_new_bit() {
   feed_baseline(20);
-  const uint8_t held[2] = {0x01, 0xFC};  // нажат Telephone
+  const uint8_t held[2] = {0x01, 0xFC};  // Telephone pressed
   bool ok = false;
   for (uint8_t i = 0; i < BtnLearn::CONFIRM_HITS; ++i)
     ok = L.observe_hunt(MFL, held, 2);
@@ -30,13 +30,13 @@ static void test_finds_new_bit() {
 static void test_needs_confirmation() {
   feed_baseline(20);
   const uint8_t held[2] = {0x01, 0xFC};
-  // Одного кадра мало: случайный бит не должен становиться привязкой.
+  // One frame is not enough: a stray bit must not become a binding.
   TEST_ASSERT_FALSE(L.observe_hunt(MFL, held, 2));
   TEST_ASSERT_FALSE(L.result().valid);
 }
 
 static void test_background_bits_ignored() {
-  // Байт 1 в фоне уже был 0xFC — эти биты кандидатами быть не должны.
+  // Byte 1 was already 0xFC in baseline — these bits must not be candidates.
   feed_baseline(20);
   const uint8_t same[2] = {0x00, 0xFC};
   for (uint8_t i = 0; i < 20; ++i) L.observe_hunt(MFL, same, 2);
@@ -44,7 +44,7 @@ static void test_background_bits_ignored() {
 }
 
 static void test_noisy_background_does_not_confuse() {
-  // Кадр, у которого биты гуляют сами: счётчик в младшем нибблике.
+  // A frame whose bits toggle on their own: counter in the low nibble.
   const uint16_t noisy = 0x0AA;
   for (uint8_t v = 0; v < 16; ++v) {
     const uint8_t d[4] = {v, 0x00, 0x00, 0x00};
@@ -52,14 +52,14 @@ static void test_noisy_background_does_not_confuse() {
   }
   feed_baseline(20);
 
-  // Шумный кадр продолжает гулять — он весь в фоне и не должен ловиться.
+  // The noisy frame keeps changing — it is all in baseline and must not match.
   for (uint8_t v = 0; v < 16; ++v) {
     const uint8_t d[4] = {v, 0x00, 0x00, 0x00};
     L.observe_hunt(noisy, d, 4);
   }
   TEST_ASSERT_FALSE(L.result().valid);
 
-  // А настоящее нажатие ловится и на фоне шума.
+  // A real press is still detected despite the noise.
   const uint8_t held[2] = {0x01, 0xFC};
   for (uint8_t i = 0; i < BtnLearn::CONFIRM_HITS; ++i)
     L.observe_hunt(MFL, held, 2);
@@ -68,9 +68,9 @@ static void test_noisy_background_does_not_confuse() {
 }
 
 static void test_frame_absent_from_baseline_is_ignored() {
-  // Кадр, которого не было в фоне, привязкой стать не должен: у него пустой
-  // фон, и любой бит выглядел бы новым. Так ловится мусор при переполнении
-  // таблицы или потере кадров на приёме.
+  // A frame absent from baseline must not become a binding: its baseline is
+  // empty, so every bit would look new. This prevents false bindings from
+  // table overflow or dropped frames on receive.
   feed_baseline(20);
   const uint8_t d[2] = {0x08, 0x00};
   for (uint8_t i = 0; i < 20; ++i) L.observe_hunt(0x123, d, 2);
@@ -78,13 +78,13 @@ static void test_frame_absent_from_baseline_is_ignored() {
 }
 
 static void test_overflow_does_not_produce_false_binding() {
-  // Забиваем таблицу фона под завязку, кадр кнопки в неё не попадает.
+  // Fill the baseline table completely so the button frame does not fit.
   for (uint16_t id = 0x400; id < 0x400 + BtnLearn::MAX_IDS; ++id) {
     const uint8_t d[4] = {0, 0, 0, 0};
     L.observe_baseline(id, d, 4);
   }
   const uint8_t idle[2] = {0x00, 0xFC};
-  L.observe_baseline(MFL, idle, 2);   // не влезет
+  L.observe_baseline(MFL, idle, 2);   // will not fit
   TEST_ASSERT_EQUAL_UINT8(BtnLearn::MAX_IDS, L.seen_ids());
 
   const uint8_t held[2] = {0x01, 0xFC};
@@ -96,7 +96,7 @@ static void test_flapping_candidate_resets_counter() {
   feed_baseline(20);
   const uint8_t a[2] = {0x01, 0xFC};
   const uint8_t b[2] = {0x02, 0xFC};
-  // Кандидат всё время меняется — подтверждения не набирается.
+  // Candidate keeps changing — never reaches confirmation count.
   for (uint8_t i = 0; i < 20; ++i) {
     L.observe_hunt(MFL, (i % 2) ? a : b, 2);
   }
@@ -104,7 +104,7 @@ static void test_flapping_candidate_resets_counter() {
 }
 
 static void test_table_overflow_is_safe() {
-  // Больше идентификаторов, чем помещается: не должно ломаться.
+  // More IDs than fit: must not crash or overflow.
   for (uint16_t id = 0; id < BtnLearn::MAX_IDS + 10; ++id) {
     const uint8_t d[4] = {0x00, 0x00, 0x00, 0x00};
     L.observe_baseline(id, d, 4);
@@ -112,7 +112,7 @@ static void test_table_overflow_is_safe() {
   TEST_ASSERT_EQUAL_UINT8(BtnLearn::MAX_IDS, L.seen_ids());
 }
 
-// --- применение найденной привязки ---
+// --- applying the learned binding ---
 
 static void test_pressed_check() {
   BtnBinding b;
@@ -126,7 +126,7 @@ static void test_pressed_check() {
   TEST_ASSERT_FALSE(BtnLearn::pressed(b, MFL, up, 2));
   TEST_ASSERT_TRUE(BtnLearn::pressed(b, MFL, down, 2));
 
-  // Чужой кадр не считается нажатием, даже если бит совпал.
+  // A different frame does not count as a press, even if the bit matches.
   TEST_ASSERT_FALSE(BtnLearn::pressed(b, 0x1D0, down, 2));
 }
 

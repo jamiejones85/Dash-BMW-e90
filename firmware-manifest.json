@@ -1,5 +1,5 @@
 {
-  "note": "Проприетарные образы BMW/SP-Daten в репозиторий НЕ включены. Этот манифест фиксирует их контрольные суммы: положите свои копии в каталог local-firmware/ и проверьте через tools/check_firmware/check_firmware.py.",
+  "note": "Proprietary BMW/SP-Daten images are NOT included in this repository. This manifest records their checksums: place your own copies in the local-firmware/ directory and verify them with tools/check_firmware/check_firmware.py.",
   "expected_dir": "local-firmware/",
   "files": {
     "9119936B.0pa": {

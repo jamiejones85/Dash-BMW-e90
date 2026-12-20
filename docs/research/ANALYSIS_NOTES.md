@@ -1,252 +1,250 @@
-# Разбор прошивок KOMBI (DKOML2 / HKOML2) — рабочие заметки
+# KOMBI Firmware Analysis (DKOML2 / HKOML2) — Working Notes
 
-Цель: найти, что в прошивке отвечает за отображение выбранной передачи в
-квадратике (DKOML2, приборка автора) vs без квадратика (HKOML2, "high"
-приборка). Ранее уже доказано, что причина НЕ в кодировании (FSW/PSW) —
-`SPA_IST_GANG_ENABLE` и `GETRIEBE_ART` побитово идентичны между приборками,
-294/310 параметров совпадают, оставшиеся 16 не относятся к отображению
-передачи. Значит дело в прошивке/железе.
+Goal: find what in the firmware controls displaying the selected gear inside a
+box (DKOML2, author's cluster) vs without a box (HKOML2, "high" cluster). It
+was previously proven that the cause is NOT coding (FSW/PSW) —
+`SPA_IST_GANG_ENABLE` and `GETRIEBE_ART` are bit-for-bit identical between the
+clusters, 294/310 parameters match, and the remaining 16 are unrelated to gear
+display. So the difference is in firmware/hardware.
 
-## Формат файлов
+## File Format
 
-`.0pa` / `.0ba` в папке `прошивки приборок/{DKOML2,HKOML2}/` — это обычный
-**Intel HEX** (ASCII, начинается с `:`), с текстовым заголовком на немецком
-от разработчика (Siemens AG SiemensVDO, инженер Matthias Berlenbach,
-проектный референс `01028K0F120S` / `01028K0F130S`). Никакого шифрования
-контейнера нет. Парсер: `tools/parse_ihex.py`.
+`.0pa` / `.0ba` files in `прошивки приборок/{DKOML2,HKOML2}/` are plain
+**Intel HEX** (ASCII, starts with `:`), with a German text header from the
+developer (Siemens AG SiemensVDO, engineer Matthias Berlenbach, project
+reference `01028K0F120S` / `01028K0F130S`). There is no container encryption.
+Parser: `tools/parse_ihex.py`.
 
-## Карта памяти
+## Memory Map
 
-> ⚠️ **УСТАРЕЛО.** Раздел оставлен для истории. Актуальная карта — ниже,
-> в разделе «ВАЖНАЯ ПОПРАВКА: карта памяти»: код лежит в `0xF9C000–0xFEFFFF`,
-> а `0xF80000–0xF9BFFF` — это таблицы/данные.
+> ⚠️ **DEPRECATED.** Kept for historical reference. The up-to-date map is below
+> in the section "IMPORTANT CORRECTION: Memory Map": code resides in
+> `0xF9C000–0xFEFFFF`, while `0xF80000–0xF9BFFF` holds tables/data.
 
-Оба типа приборок используют банковую адресацию (классика для 16-битных
-автомобильных контроллеров той эпохи):
+Both cluster types use banked addressing (classic for 16-bit automotive
+microcontrollers of that era):
 
-- **Нижний банк** `0x000000–0x00EFEF` (~60 КБ) — судя по структуре, таблица
-  векторов прерываний + базовый код/загрузчик.
-- **Верхние банки** `0xF80000–0xFFBFEF` (~9 банков по ~64 КБ, итого ~500 КБ)
-  — основное приложение (логика + ресурсы отображения).
-- Самый конец `0xFFBF50–0xFFBFEF` (160 байт) — вероятно, служебная область
-  (опции/чек-суммы).
+- **Lower bank** `0x000000–0x00EFEF` (~60 KB) — judging by structure, interrupt
+  vector table + base code/bootloader.
+- **Upper banks** `0xF80000–0xFFBFEF` (~9 banks of ~64 KB each, ~500 KB total)
+  — main application (logic + display resources).
+- Very end `0xFFBF50–0xFFBFEF` (160 bytes) — likely a service area
+  (options/checksums).
 
-**У HKOML2 в предоставленных файлах нижнего банка вообще нет** — только
-верхние банки. Не выяснено, общий ли он у HKOML2 (не экспортируется
-отдельно) или просто не хватает файла. Стоит уточнить в WinKFP/ISTA, нет ли
-дополнительного файла с нижним банком для HKOML2.
+**HKOML2 has no lower bank at all in the provided files** — only the upper
+banks. It is unclear whether it is shared on HKOML2 (not exported separately)
+or whether the file is simply missing. Worth checking in WinKFP/ISTA whether an
+additional lower-bank file exists for HKOML2.
 
-## Ключевая проблема: прямой побайтовый diff не работает
+## Key Problem: Direct Byte-by-Byte Diff Does Not Work
 
-В отличие от блока кодирования (там сработал побайтовый diff и дал точный
-адрес флага), с прошивкой так не выйдет:
+Unlike the coding block (where a byte-by-byte diff worked and gave the exact
+address of the flag), that will not work for the firmware:
 
-- Сравнение **внутри одной "квадратной" семьи** DKOML2 (4 разных HW-NR:
-  9213308A, 9242397A, 9283870A, 9347674A) в верхних банках (0xF80000-0xFFBFF0)
-  даёт **~80% различающихся байт**. Это значит: каждый физический
-  hardware-номер — это ОТДЕЛЬНО скомпилированная и слинкованная прошивка, а
-  не одна и та же прошивка под разными ярлыками.
-- В нижнем банке разброс меньше: 9242397A и 9283870A **побайтово идентичны**
-  друг другу, 9213308A отличается от них на 18%, 9347674A — на 45%. То есть
-  нижний банк более общий/стабильный, а верхние банки — куда основные
-  вариации.
-- Вывод: наивный diff DKOML2 vs HKOML2 не изолирует "тот самый один флаг"
-  так же чисто, как это получилось с кодированием — код реально разный, не
-  просто конфиг-байт где-то переключается.
+- Comparing **within the same "boxed" family** DKOML2 (4 different HW-NR:
+  9213308A, 9242397A, 9283870A, 9347674A) in the upper banks (0xF80000-0xFFBFF0)
+  yields **~80% differing bytes**. This means each physical hardware number is
+  a SEPARATELY compiled and linked firmware image, not the same binary under
+  different labels.
+- In the lower bank the spread is smaller: 9242397A and 9283870A are
+  **byte-for-byte identical** to each other, 9213308A differs from them by 18%,
+  and 9347674A by 45%. So the lower bank is more common/stable, while the upper
+  banks carry the bulk of the variations.
+- Conclusion: a naive diff of DKOML2 vs HKOML2 will not isolate "that one flag"
+  as cleanly as it did for coding — the code is genuinely different, not just
+  a config byte toggled somewhere.
 
-## Попытка визуализации
+## Visualization Attempt
 
-> ⚠️ **Вывод был неверен.** Банк `0xF80000-0xF90000` — это НЕ код: по
-> энтропии это область таблиц. Картинкой не получилось потому, что там
-> структурированные таблицы, а не растр, — и именно в этой области в итоге
-> нашлась таблица атрибутов индикатора передачи (см. ГЛАВНУЮ НАХОДКУ).
+> ⚠️ **Conclusion was incorrect.** Bank `0xF80000-0xF90000` is NOT code: by
+> entropy it is a table region. It did not render as an image because it
+> contains structured tables rather than a raster — and this exact region is
+> where the gear indicator attribute table was eventually found (see the MAIN
+> FINDING).
 
-Один банк (0xF80000-0xF90000) отрендерен как ч/б растровое изображение в
-нескольких вариантах ширины — выглядит как шум высокой энтропии, типичный
-для скомпилированного кода, а не как читаемый битмап иконки.
+One bank (0xF80000-0xF90000) was rendered as a B&W raster image at several
+widths — it looked like high-entropy noise typical of compiled code rather than
+a readable icon bitmap.
 
-## Структура вектора прерываний (нижний банк, адрес 0x0000+)
+## Interrupt Vector Structure (Lower Bank, Address 0x0000+)
 
-> ⚠️ **УСТАРЕЛО / не подтвердилось.** См. раздел «Низкий банк:
-> "таблица векторов + трамплины" — интерпретация ПОД ВОПРОСОМ».
+> ⚠️ **DEPRECATED / unconfirmed.** See the section "Lower Bank: 'Vector Table +
+> Trampolines' — Interpretation QUESTIONABLE".
 
-По адресу 0 видна классическая таблица векторов: большинство 16-битных
-слов = `0x5644` (общий обработчик "по умолчанию"), несколько реальных
-адресов инкрементируются с шагом ~10 байт (0x55B3, 0x55BD, 0x55C7, 0x55D1,
-0x55DB, 0x55E5, 0x55F4, 0x55FE, 0x5608, 0x5612, 0x561C) — похоже на реальные
-обработчики прерываний, расположенные компактными заглушками по 10 байт.
-Байты по адресу 0x5644 выглядят как настоящий код (не пустое место), что
-согласуется с гипотезой "это реальный дефолтный обработчик".
+At address 0 a classic vector table is visible: most 16-bit words are `0x5644`
+(common "default" handler), and several real addresses increment in ~10-byte
+steps (0x55B3, 0x55BD, 0x55C7, 0x55D1, 0x55DB, 0x55E5, 0x55F4, 0x55FE, 0x5608,
+0x5612, 0x561C) — looking like real interrupt handlers laid out as compact
+10-byte stubs. The bytes at 0x5644 look like real code (not empty space),
+which fits the hypothesis that this is a real default handler.
 
-## Процессор — ИДЕНТИФИЦИРОВАН ✅ (2026-08-03, по физической маркировке)
+## Processor — IDENTIFIED ✅ (2026-08-03, from physical markings)
 
-Denis разобрал обе приборки и сфотографировал чип. Маркировка:
+Denis disassembled both clusters and photographed the chip. Markings:
 
-- DKOML2 (с квадратиком): `JAPAN MB90F395HA 1051 M01L GS E2`, плата
+- DKOML2 (with box): `JAPAN MB90F395HA 1051 M01L GS E2`, board
   `A2C53 409552 PL2-DKG E89 06/11 2780`
-- HKOML2 / E9XHIGH (без квадратика): `JAPAN MB90F395HA 1121 M06L GS E2`,
-  плата `A2C53 440913 E9XHIGH 29/11 3003`
+- HKOML2 / E9XHIGH (without box): `JAPAN MB90F395HA 1121 M06L GS E2`, board
+  `A2C53 440913 E9XHIGH 29/11 3003`
 
-**Оба кластера используют ОДИН И ТОТ ЖЕ чип: Fujitsu/Spansion
-`MB90F395HA`**, серия F2MC-16LX (MB90390). Отличаются только партии
-изготовления (лот 1051 vs 1121, т.е. просто разные недели производства
-2010/2011) — это не разные ревизии кремния. **Значит разница в рамке
-вокруг передачи на 100% программная, аппаратных ограничений нет.**
+**Both clusters use THE EXACT SAME chip: Fujitsu/Spansion `MB90F395HA`**,
+F2MC-16LX series (MB90390). Only the manufacturing lots differ (lot 1051 vs
+1121, i.e., simply different production weeks in 2010/2011) — these are not
+different silicon revisions. **That means the difference in the box around the
+gear is 100% software; there are no hardware limitations.**
 
-Характеристики MB90F395HA (datasheet, alldatasheet.com):
-512 КБ Flash, 30 КБ RAM, 24 МГц, F2MC-16LX ядро, QFP-120. Полностью
-согласуется с тем, что мы уже намерили эмпирически: 24-битное адресное
-пространство (0x000000–0xFFFFFF), банковая организация flash.
+MB90F395HA specs (datasheet, alldatasheet.com):
+512 KB Flash, 30 KB RAM, 24 MHz, F2MC-16LX core, QFP-120. Completely matches
+what we already measured empirically: 24-bit address space
+(0x000000–0xFFFFFF), banked flash organization.
 
-Ранее перепробованные (безуспешные) пути идентификации — поиск строк в
-файлах прошивки, веб-поиск по номерам, generic-упоминание "Power-PC" в
-`10flash.prg` (ложный след, не относится к KOMBI) — все описаны для
-истории, но физическая маркировка оказалась единственным надёжным путём,
-как и предполагалось.
+Previously attempted (unsuccessful) identification paths — searching strings in
+the firmware files, web searches on part numbers, a generic "Power-PC" mention
+in `10flash.prg` (red herring, unrelated to KOMBI) — are kept for history, but
+physical chip markings turned out to be the only reliable path, as expected.
 
-## Дизассемблер F2MC-16LX — есть, работает (MVP)
+## F2MC-16LX Disassembler — Working (MVP)
 
-Нашли готовый Ghidra-модуль для F2MC-16LX с открытым исходником SLEIGH-спеки:
+Found an existing Ghidra module for F2MC-16LX with an open-source SLEIGH spec:
 https://github.com/mehmooda/F2MC-16LX (`data/languages/F2MC.slaspec`).
-Вместо разворачивания полного Ghidra (тяжело, требует сборки через Gradle),
-вручную перенесли таблицу опкодов из этой спеки в компактный Python-скрипт
-`tools/f2mc_disasm.py` — самодостаточный, без зависимости от Java/Ghidra.
+Instead of setting up full Ghidra (heavy, requires Gradle build), we manually
+ported the opcode table from this spec into a compact Python script
+`tools/f2mc_disasm.py` — self-contained, no Java/Ghidra dependencies.
 
-Статус: покрывает регулярную часть системы команд (0x00–0x7F и
-0x80–0xFF) достаточно, чтобы найти границы функций и осмысленно пройтись
-по коду. Не полностью проверен на 100% — расширенные режимы адресации
-0x70–0x7F реализованы приближённо (длина инструкции считается верно, но не
-все операнды отрисовываются идеально), возможны редкие рассинхронизации на
-таких опкодах. Для точной семантики сверяться с официальным Programming
-Manual (Fujitsu CM44-00201-3E, есть на bitsavers).
+Status: covers the regular portion of the instruction set (0x00–0x7F and
+0x80–0xFF) well enough to locate function boundaries and walk through code
+meaningfully. Not 100% verified yet — the extended addressing modes 0x70–0x7F
+are implemented approximately (instruction lengths are computed correctly, but
+not all operands render perfectly), so rare desynchronizations on such opcodes
+are possible. For exact semantics, consult the official Programming Manual
+(Fujitsu CM44-00201-3E, available on bitsavers).
 
-**Кросс-валидация сработала**: дизассемблируя нижний банк с адреса 0
-(таблица векторов), скрипт корректно "увидел" её как данные, а не код — как
-и ожидалось. При дизассемблировании с реальных адресов-целей (0x55B3,
-0x5644 и т.д.) получили правдоподобный код: регулярно повторяющийся паттерн
-сохранения регистров (`MOVX A,R7 / MOV A,R1 / PUSHW A / MOVW RW2,A`) на
-адресах 0x55B3, 0x55BE (+11), 0x55C8 (+10), 0x55D2 (+10), 0x55DC (+10) —
-ровно тот шаг ~10 байт между заглушками обработчиков, что мы предсказали
-по таблице векторов ещё до того, как научились дизассемблировать. Это
-хорошее независимое подтверждение, что и чип определён верно, и
-дизассемблер работает корректно хотя бы для базовых форм.
+**Cross-validation worked**: disassembling the lower bank from address 0
+(vector table), the script correctly "saw" it as data rather than code — as
+expected. Disassembling from the real target addresses (0x55B3, 0x5644, etc.)
+produced plausible code: a regularly repeating register-save pattern
+(`MOVX A,R7 / MOV A,R1 / PUSHW A / MOVW RW2,A`) at addresses 0x55B3,
+0x55BE (+11), 0x55C8 (+10), 0x55D2 (+10), 0x55DC (+10) — the exact ~10-byte
+spacing between handler stubs we predicted from the vector table before we even
+knew how to disassemble. This is good independent confirmation that both the
+chip identification and at least the basic forms of the disassembler are
+correct.
 
-## Инструменты (папка `tools/`)
+## Tools (`tools/` directory)
 
-- `parse_ihex.py` — парсер Intel HEX → `{адрес: байт}` + список сегментов.
-- `diff_hex.py` — побайтовый diff двух `.0pa` файлов в заданном диапазоне
-  адресов, с группировкой в непрерывные участки различий.
-- `dump_flat.py` — экспорт `.0pa`/`.0ba` в плоский бинарник (для
-  дизассемблера или импорта в Ghidra/IDA), незаполненные байты = 0xFF.
-- `f2mc_disasm.py` — самодельный дизассемблер F2MC-16LX (MVP, см. выше).
-  Запуск: `python3 f2mc_disasm.py flat.bin 0x5644 40`
+- `parse_ihex.py` — Intel HEX parser → `{address: byte}` + segment list.
+- `diff_hex.py` — byte-by-byte diff of two `.0pa` files over a given address
+  range, grouped into contiguous difference runs.
+- `dump_flat.py` — exports `.0pa`/`.0ba` to a flat binary (for a disassembler
+  or importing into Ghidra/IDA), unpopulated bytes filled with 0xFF.
+- `f2mc_disasm.py` — custom F2MC-16LX disassembler (MVP, see above).
+  Usage: `python3 f2mc_disasm.py flat.bin 0x5644 40`
 
-## Первые результаты дизассемблирования (2026-08-03, после ID чипа)
+## Initial Disassembly Results (2026-08-03, After Chip ID)
 
-**Нижний банк, таблица векторов (0x0000-0x0040):** уточнили — реальных
-уникальных векторов 11 (не считая общего дефолтного 0x5644):
+**Lower bank, vector table (0x0000-0x0040):** refined — there are 11 real
+unique vectors (excluding the common default 0x5644):
 `0x55B3, 0x55BD, 0x55C7, 0x55D1, 0x55DB, 0x55E5, 0x55F4, 0x55FE, 0x5608,
-0x5612, 0x561C` — каждый ровно на 10 байт дальше предыдущего. Всё, что
-после 0x0040 и не входит в эти 16 слотов — просто `0xFEFE` (незанятая
-область), не путать с "реальными" данными.
+0x5612, 0x561C` — each spaced exactly 10 bytes after the previous one.
+Everything after 0x0040 and outside those 16 slots is just `0xFEFE` (unused
+area) — do not confuse with "real" data.
 
-Дизассемблирование каждого вектора с его собственного адреса показывает
-одинаковый паттерн: короткий "штамп" сохранения регистров (`MOVX A,R1` /
-`MOVX A,R7` / `MOV A,R1` / `PUSHW A` / `MOVW RW2,A`), затем разный код на
-каждом векторе — где-то условный переход (`BNZ`/`BZ`/`BLT`), где-то прямой
-`CALL VCT4[N]` с разным N (7, 12, 0...). Похоже на классическую
-двухуровневую диспетчеризацию прерываний: короткий уникальный "трамплин" на
-каждый physical-вектор → общий обработчик, который через `CALL VCT4[N]`
-уходит в конкретный обработчик периферии. Код плотно "переплетён" — соседние
-трамплины частично перекрываются по байтам при линейном проходе без
-рестарта с официального адреса вектора (это нормально для компактного кода
-с несколькими точками входа, не баг дизассемблера — проверено вручную,
-опкоды декодируются правильно).
+Disassembling each vector from its own address shows the same pattern: a short
+register-save "stamp" (`MOVX A,R1` / `MOVX A,R7` / `MOV A,R1` / `PUSHW A` /
+`MOVW RW2,A`), followed by different code on each vector — sometimes a
+conditional branch (`BNZ`/`BZ`/`BLT`), sometimes a direct `CALL VCT4[N]` with
+varying N (7, 12, 0...). Looks like classic two-level interrupt dispatch: a
+short unique "trampoline" per physical vector → a common handler that dispatches
+via `CALL VCT4[N]` into a specific peripheral handler. The code is tightly
+"interleaved" — adjacent trampolines partially overlap in bytes during a linear
+sweep without restarting from the official vector address (normal for compact
+code with multiple entry points, not a disassembler bug — verified manually,
+opcodes decode properly).
 
-**Верхние банки (0xF80000+): начало банка — НЕ код, а ASCII-строка.**
-Первые ~36 байт каждого банка что у DKOML2, что у HKOML2 — читаемый ASCII
-текст (у DKOML2 это, расшифровав байты как текст, буквально
-`01028K0F120S` — тот же референс проекта, что и в текстовом заголовке
-самого .0pa файла — просто продублирован внутри самого бинарника как
-"штамп" блока). Значит по адресу 0xF80000 в обеих прошивках сидит не код, а
-идентификационная метка блока; настоящий код начинается чуть позже (после
-`NOP NOP UNLINK...` в районе +0x26). Важно на это ссылаться при будущем
-дизассемблировании — не путать эту область с реальной логикой.
+**Upper banks (0xF80000+): start of the bank is NOT code, it is an ASCII string.**
+The first ~36 bytes of each bank in both DKOML2 and HKOML2 are readable ASCII
+text (in DKOML2, decoding the bytes as text literally yields `01028K0F120S` —
+the same project reference as in the text header of the `.0pa` file itself,
+simply duplicated inside the binary as a block "stamp"). Thus address 0xF80000
+in both firmwares holds a block ID tag rather than code; real code starts a bit
+later (after `NOP NOP UNLINK...` around +0x26). Important to remember for future
+disassembly — do not mistake this region for real logic.
 
-**Стратегический вывод**: у HKOML2 нет отдельного нижнего банка (см. выше),
-поэтому детально разобранная таблица векторов прерываний из нижнего банка
-DKOML2 пока не с чем сравнивать впрямую. Разница в рендере квадратика с
-гораздо большей вероятностью находится в ВЕРХНИХ банках (основное
-приложение/логика экрана), которые есть в обеих прошивках — туда и стоит
-переносить основной фокус дальнейшего дизассемблирования, а не вглубь
-нижнего банка (тот выглядит как общая рантайм-инфраструктура/диспетчер
-прерываний, скорее одинаковая логически в обеих прошивках, даже если сам
-файл не предоставлен).
+**Strategic conclusion**: HKOML2 has no separate lower bank (see above), so the
+detailed interrupt vector table from DKOML2's lower bank has nothing to compare
+against directly yet. The difference in rendering the box is much more likely
+to live in the UPPER banks (main application/screen logic), which exist in both
+firmwares — that is where further disassembly effort should focus, rather than
+digging deeper into the lower bank (which looks like common runtime
+infrastructure/interrupt dispatch, likely logically identical in both firmwares
+even if the file was not provided).
 
-## Дизассемблер: 0x70-0x7F расширенная адресация — ГОТОВО (2026-08-03)
+## Disassembler: 0x70-0x7F Extended Addressing — DONE (2026-08-03)
 
-Склонировали `mehmooda/F2MC-16LX` в `tools/F2MC-16LX/` (полный `F2MC.slaspec`
-теперь под рукой локально). Разобрали продукции `ear:`/`earw:`/`earl:`/
-`v70var:` (строки ~1064-1360 в slaspec) и переписали блок `0x70-0x7F` в
-`tools/f2mc_disasm.py` (функции `disasm_70`, `_ext_addr_operand`,
-`_ext_operand`, таблица `_H3_TABLE`).
+Cloned `mehmooda/F2MC-16LX` into `tools/F2MC-16LX/` (full `F2MC.slaspec` now
+available locally). Analyzed the `ear:`/`earw:`/`earl:`/`v70var:` productions
+(lines ~1064-1360 in slaspec) and rewrote the `0x70-0x7F` block in
+`tools/f2mc_disasm.py` (`disasm_70`, `_ext_addr_operand`, `_ext_operand`,
+`_H3_TABLE`).
 
-Раскладка байта 2 (verified): `bits[7:5]` = под-операция (opcode70h3) для
-0x70-0x77, ИЛИ внешний регистр (RW0-RW7/R0-R7) для 0x79-0x7F, ИЛИ mul/div
-вариант для 0x78; `bits[4:3]` (opcode70b34) = режим адресации операнда
-ear/earw/earl, общий для всех 0x70-0x7F:
-- `0` — регистр напрямую (R0-R7 / RW0-RW7 / RL0-RL3, набор зависит от
-  разрядности операнда конкретной инструкции)
-- `1` — `@RWn` косвенно, n=0-3, банк аппаратно фиксирован: RW0/RW1→DTB,
-  RW2→ADB, RW3→SSB (bit2 — вариант "+1"); доп. байт не нужен
-- `2` — `@RWn+d8`, n=0-7, 1 доп. байт (знаковый d8)
-- `3` — далее по `bits[2:1]`: `b2=0` → `@RWn+d16` (n=0-1, 2 байта d16);
-  `b2=1,b1=0` → `@RWn+RW7` (без доп. байт); `b2=1,b1=1,b0=0` → PC-relative
-  (`target = inst_start + d16`); `b2=1,b1=1,b0=1` → абсолютный `addr16`
+Byte 2 layout (verified): `bits[7:5]` = sub-operation (opcode70h3) for
+0x70-0x77, OR external register (RW0-RW7/R0-R7) for 0x79-0x7F, OR mul/div
+variant for 0x78; `bits[4:3]` (opcode70b34) = operand addressing mode
+ear/earw/earl, shared across all of 0x70-0x7F:
+- `0` — register direct (R0-R7 / RW0-RW7 / RL0-RL3; set depends on the operand
+  width of the specific instruction)
+- `1` — `@RWn` indirect, n=0-3, bank fixed in hardware: RW0/RW1→DTB, RW2→ADB,
+  RW3→SSB (bit2 = "+1" variant); no extra byte needed
+- `2` — `@RWn+d8`, n=0-7, 1 extra byte (signed d8)
+- `3` — further decoded by `bits[2:1]`: `b2=0` → `@RWn+d16` (n=0-1, 2 bytes
+  d16); `b2=1,b1=0` → `@RWn+RW7` (no extra bytes); `b2=1,b1=1,b0=0` →
+  PC-relative (`target = inst_start + d16`); `b2=1,b1=1,b0=1` → absolute
+  `addr16`
 
-Банк для форм `@RWn+d8`/`@RWn+d16` по умолчанию DTB, если не было префикса
-`PCB:`/`DTB:`/`ADB:`/`SPB:` (опкоды 0x04-0x07) — этот префиксный стейт
-дизассемблер не отслеживает между инструкциями (линейный проход
-по-инструкционно), так и оставлено как известное упрощение.
+Default bank for `@RWn+d8`/`@RWn+d16` forms is DTB unless preceded by a
+`PCB:`/`DTB:`/`ADB:`/`SPB:` prefix (opcodes 0x04-0x07) — the disassembler does
+not track this prefix state across instructions (single-instruction linear pass),
+left as a known simplification.
 
-**Проверено:** прогон всех 4096 комбинаций `(opcode, byte2)` в диапазоне
-0x70-0x7F на случайных последующих байтах — исключений нет, длина в
-разумных пределах (1-10 байт). Пробное дизассемблирование реального банка
-DKOML2 (`0xF80000+0x26` и далее, ~4000 инструкций линейного прохода) нашло
-38 вхождений опкодов 0x70-0x7F с правдоподобными операндами (`MOV
-REL[0xF8217D],R4`, `MOVW @RW3+0x64,A`, `XCH R7,@RW1+0x7E00` и т.д.) — по
-форме выглядит как настоящий код, не мусор. Учтите: это ещё линейный
-проход без слежения за границами функций, так что на некоторых
-инструкциях декодер может "потерять синхронизацию" на данных внутри кода
-— это чинится следующим пунктом (рекурсивный дизассемблер).
+**Verified:** ran all 4096 `(opcode, byte2)` combinations in the 0x70-0x7F
+range against random trailing bytes — no exceptions, lengths within sensible
+bounds (1-10 bytes). Trial disassembly of a real DKOML2 bank (`0xF80000+0x26`
+onward, ~4000 instructions in linear sweep) found 38 occurrences of 0x70-0x7F
+opcodes with plausible operands (`MOV REL[0xF8217D],R4`, `MOVW @RW3+0x64,A`,
+`XCH R7,@RW1+0x7E00`, etc.) — structurally looks like real code, not garbage.
+Note: this is still a linear sweep without tracking function boundaries, so on
+some instructions the decoder can "lose sync" on inline data within code —
+fixed by the next item (recursive disassembler).
 
-## ВАЖНАЯ ПОПРАВКА: карта памяти (2026-08-03)
+## IMPORTANT CORRECTION: Memory Map (2026-08-03)
 
-Прежнее предположение «код начинается в 0xF80000 сразу после ASCII-штампа»
-**неверно**. Замер энтропии и автокорреляции по блокам 16 КБ показал:
+The earlier assumption that "code starts at 0xF80000 right after the ASCII
+stamp" is **incorrect**. Entropy and autocorrelation measurements in 16 KB
+blocks showed:
 
-| Регион | Энтропия | Повтор (шаг 16) | Что это |
+| Region | Entropy | Repeat (stride 16) | What it is |
 |---|---|---|---|
-| `0xF80000–0xF9BFFF` | 3.2–5.1 | 17–62% | **таблицы/данные** |
-| `0xF9C000–0xFEFFFF` | 6.5–7.1 | 2–9% | **настоящий код** |
-| низкий банк `0x0000–0x3FFF` (только DKOML2) | 6.78 | 9% | код |
-| низкий банк `0x8000–0xEFEF` | 0–2.6 | 85–100% | пустое/таблицы |
+| `0xF80000–0xF9BFFF` | 3.2–5.1 | 17–62% | **tables/data** |
+| `0xF9C000–0xFEFFFF` | 6.5–7.1 | 2–9% | **real code** |
+| lower bank `0x0000–0x3FFF` (DKOML2 only) | 6.78 | 9% | code |
+| lower bank `0x8000–0xEFEF` | 0–2.6 | 85–100% | empty/tables |
 
-То есть основной аргумент «искать в верхних банках» остаётся верен, но
-конкретно **кодовый регион — это `0xF9C000–0xFEFFFF`**, а первые ~112 КБ
-верхних банков (`0xF80000–0xF9BFFF`) — данные. Дизассемблировать `0xF80000`
-как код бессмысленно, там таблицы (это же объясняет, почему попытка
-отрендерить банк картинкой дала «шум» — смотрели не туда).
+So the core point "look in the upper banks" remains valid, but specifically
+**the code region is `0xF9C000–0xFEFFFF`**, while the first ~112 KB of the
+upper banks (`0xF80000–0xF9BFFF`) are data. Disassembling `0xF80000` as code
+is pointless since it contains tables (this also explains why attempting to
+render the bank as an image produced "noise" — we were looking in the wrong
+place).
 
-Замеченные структурные различия в области данных (могут быть значимы, а
-могут быть просто разной раскладкой сборки — не проверено):
-- `0xF88000–0xF8FFFF`: у DKOML2 заполнено, у HKOML2 на 60%+ стёрто (0xFF)
-- `0xFEC000–0xFF7FFF`: у HKOML2 полностью стёрто, у DKOML2 есть содержимое
+Noted structural differences in the data area (may be significant or simply
+different build layout — not yet verified):
+- `0xF88000–0xF8FFFF`: populated in DKOML2, 60%+ erased (0xFF) in HKOML2
+- `0xFEC000–0xFF7FFF`: completely erased in HKOML2, contains data in DKOML2
 
-## Низкий банк: «таблица векторов + трамплины» — интерпретация ПОД ВОПРОСОМ
+## Lower Bank: "Vector Table + Trampolines" — Interpretation QUESTIONABLE
 
-Прежний вывод про 11 обработчиков прерываний по 10 байт **не подтвердился**
-при аккуратной проверке. Сырые байты по адресам 0x55B3+:
+The earlier conclusion about 11 interrupt handlers of 10 bytes each **was not
+confirmed** upon careful inspection. Raw bytes at 0x55B3+:
 
 ```
 0055B3: B1 B7 81 4C 9A  F1 19  9B EC 55
@@ -255,730 +253,730 @@ REL[0xF8217D],R4`, `MOVW @RW3+0x64,A`, `XCH R7,@RW1+0x7E00` и т.д.) — по
 0055D1: B1 B7 81 4C 9A  04 19  9B EC 55
 ```
 
-Это 10-байтовые записи вида «5 байт константного заголовка + 2 переменных
-байта + 3 байта константного хвоста (`9B EC 55`)». Как код они не сходятся:
-последний байт `55` — это `MOVX A, io`, которому нужен ещё один байт, и он
-съедает первый байт следующей записи. Настоящий код так не выглядит.
-Похоже, это **таблица данных**, а совпадение с «10 байт на обработчик» было
-подгонкой под ожидаемый шаблон. Плюс блок 0x4000–0x7FFF, где это лежит,
-по энтропии «mixed» (5.94, 31% повторов) — не похоже на плотный код.
+These are 10-byte records of the form "5-byte constant header + 2 variable
+bytes + 3-byte constant tail (`9B EC 55`)". They do not hold up as code: the
+last byte `55` is `MOVX A, io`, which requires another byte and eats the first
+byte of the next record. Real code does not look like that. This looks like a
+**data table**, and the match with "10 bytes per handler" was confirmation bias
+toward an expected pattern. Moreover, the 0x4000–0x7FFF block where this sits
+has "mixed" entropy (5.94, 31% repeats) — not typical of dense code.
 
-Отдельно: реальная таблица векторов F2MC-16LX живёт наверху банка 0xFF, а
-не по адресу 0. Так что «таблица векторов по адресу 0x0000» тоже сомнительна.
-**Вывод: низкий банк как источник понимания логики пока не использовать**,
-код всё равно в `0xF9C000+`, и он есть в обеих прошивках.
+Separately: the real F2MC-16LX vector table lives at the top of bank 0xFF, not
+at address 0. So the "vector table at 0x0000" claim is also doubtful.
+**Conclusion: do not use the lower bank as a source for understanding logic for
+now** — the code is in `0xF9C000+` anyway, and it is present in both firmwares.
 
-## Рекурсивный дизассемблер — ГОТОВО (2026-08-03)
+## Recursive Disassembler — DONE (2026-08-03)
 
-`tools/f2mc_cfg.py` — обход по управляющему потоку: следует за
-`CALL`/`CALLP`/`JMP`/`JMPP`/условными переходами, останавливается на
-`RET`/`RETP`/`RETI`, помнит посещённые адреса, отдаёт список функций
-(вход, размер, вызовы, сигнатура). Дальний `JMP` (в другой банк или дальше
-0x4000) считается tail-call, а не частью функции — иначе один прыжок
-склеивает полбанка в одну «функцию».
+`tools/f2mc_cfg.py` — control-flow traversal: follows
+`CALL`/`CALLP`/`JMP`/`JMPP`/conditional branches, stops at `RET`/`RETP`/`RETI`,
+tracks visited addresses, outputs a list of functions (entry, size, calls,
+signature). A far `JMP` (into another bank or further than 0x4000) is treated
+as a tail-call rather than part of the function — otherwise a single jump merges
+half a bank into one "function".
 
-Засев (seeds): сканирование `LINK #imm8` (0x08 — штатный пролог кадра
-стека) + указатели из таблиц `CALL VCT4`.
+Seeds: scanning for `LINK #imm8` (0x08 — standard stack-frame prologue) +
+pointers from `CALL VCT4` tables.
 
-**Валидация на банке `0xFA0000–0xFB0000`:**
+**Validation on bank `0xFA0000–0xFB0000`:**
 
 | | DKOML2 | HKOML2 |
 |---|---|---|
-| LINK-семян | 1025 | 776 |
-| «чистых» функций (доходят до RET, не обрываются, <5% мусора) | 971 (94.7%) | 757 (97.6%) |
-| нераспознанных байт | 3 из 137046 инстр. | 0 из 125514 |
+| LINK seeds | 1025 | 776 |
+| "clean" functions (reach RET, no cutoffs, <5% garbage) | 971 (94.7%) | 757 (97.6%) |
+| unrecognized bytes | 3 out of 137046 instr. | 0 out of 125514 |
 
-Пример разобранной функции (читается как настоящий код — критическая
-секция с запретом прерываний):
+Example of a disassembled function (reads like real code — a critical section
+with interrupts disabled):
 
 ```
-FA012D: LINK 0x00          ; пролог
-FA012F: AND CCR, 0xBF      ; запрет прерываний
-FA0131: BBC [0x037F]:2, ...; проверка бита
+FA012D: LINK 0x00          ; prologue
+FA012F: AND CCR, 0xBF      ; disable interrupts
+FA0131: BBC [0x037F]:2, ...; bit test
 FA0136: SETB [0x036B]:3
 FA013A: MOV A, @RW3+0x06
 FA013D: BZ ...
-FA013F: SETB [0x036B]:4    ; ветка "да"
-FA0145: CLRB [0x036B]:4    ; ветка "нет"
-FA0149: OR CCR, 0x40       ; разрешение прерываний
-FA0178: UNLINK / RETP      ; эпилог
+FA013F: SETB [0x036B]:4    ; "yes" branch
+FA0145: CLRB [0x036B]:4    ; "no" branch
+FA0149: OR CCR, 0x40       ; enable interrupts
+FA0178: UNLINK / RETP      ; epilogue
 ```
 
-## Опкод 0x6C (битовые операции) — ГОТОВО, и это важно
+## Opcode 0x6C (Bit Operations) — DONE, and Important
 
-Доделан полностью. **Это самое нужное нам семейство команд**: в автомобильной
-прошивке каждая лампа/индикатор/флаг — это бит, поэтому «рисовать ли рамку у
-этого элемента» почти наверняка живёт как `SETB`/`CLRB`/`BBC`/`BBS` по
-байту флагов дисплея.
+Fully implemented. **This is the most important instruction family for us**:
+in automotive firmware every lamp/indicator/flag is a bit, so "whether to draw
+a box around this element" almost certainly lives as `SETB`/`CLRB`/`BBC`/`BBS`
+on a display flags byte.
 
-Раскладка байта 2: `[7:5]` операция, `[4:3]` режим адреса
-(0=io 1 байт, 1=dir 1 байт, 3=addr16 2 байта, 2=не определён), `[2:0]` номер бита.
+Byte 2 layout: `[7:5]` operation, `[4:3]` addressing mode (0=io 1 byte, 1=dir
+1 byte, 3=addr16 2 bytes, 2=undefined), `[2:0]` bit number.
 
-**Найден и исправлен баг длины**: операция 7 — это `WBTC` в io-режиме (БЕЗ
-rel-байта), но `SBBS` в addr16-режиме (С rel-байтом). Старый код всегда
-добавлял rel для операции 7, что сдвигало бы весь последующий разбор на байт.
+**Length bug found and fixed**: operation 7 is `WBTC` in io mode (WITHOUT a
+rel byte), but `SBBS` in addr16 mode (WITH a rel byte). The old code always
+added a rel byte for operation 7, which would shift all subsequent decoding by
+one byte.
 
-## Прочие исправления в `f2mc_disasm.py`
+## Other Fixes in `f2mc_disasm.py`
 
-- `JMP`/`CALL addr16` (`pcaddr16`) не учитывали банк: для кода в банке 0xF8
-  цель — `0xF8xxxx`, а печатался голый `addr16`. Теперь банк берётся из
-  адреса самой инструкции (PCB).
-- PC-относительные цели считались «плоско». На F2MC-16LX PC 16-битный внутри
-  банка, переполнение не переносится в номер банка — добавлена `pcrel()`,
-  все 8 мест пересчёта целей переведены на неё.
-- В блоке 0x70–0x7F PC-relative считался от конца инструкции, а по спеке
-  `reloc = inst_start + d16` — от начала. Исправлено.
-- Косметика: `f"[0x{fmt_imm(...)}]"` давал `[0x0x1234]` (двойной префикс).
+- `JMP`/`CALL addr16` (`pcaddr16`) ignored the bank: for code in bank 0xF8 the
+  target is `0xF8xxxx`, but a bare `addr16` was printed. Now the bank is taken
+  from the instruction's own address (PCB).
+- PC-relative targets were computed "flat". On F2MC-16LX PC is 16-bit within a
+  bank and overflow does not carry into the bank number — added `pcrel()` and
+  switched all 8 target-calculation sites to use it.
+- In the 0x70–0x7F block, PC-relative was computed from the end of the
+  instruction, whereas per spec `reloc = inst_start + d16` — from the start.
+  Fixed.
+- Cosmetic: `f"[0x{fmt_imm(...)}]"` produced `[0x0x1234]` (double prefix).
 
-## Структурное сравнение DKOML2 vs HKOML2 — первые результаты
+## Structural Comparison DKOML2 vs HKOML2 — Initial Results
 
-`tools/f2mc_compare.py` сравнивает не байты, а **последовательности мнемоник**
-(операнды отброшены — они меняются при перекомпиляции/перелинковке, а форма
-кода нет).
+`tools/f2mc_compare.py` compares **mnemonic sequences** rather than raw bytes
+(operands are stripped — they change during recompilation/relinking, while code
+shape does not).
 
-Два фильтра, без которых цифры врут:
-1. **Только подтверждённые входы** — функция засчитывается, только если на её
-   адрес есть реальный `CALL` откуда-то ещё. Сканирование по `LINK`
-   перегенерирует: байт 0x08 внутри тела функции выглядит как пролог и рождает
-   «функцию», которая на деле хвост соседней (видно по кучкам вида
-   0xFA05A9 / 0xFA05D1 / 0xFA05D9 в паре десятков байт друг от друга).
-2. **Только кодовый регион** — рекурсия уходит по вызовам и в область таблиц
-   `0xF8xxxx`, где данные, разобранные как код, дают огромные фиктивные функции.
+Two filters without which the numbers lie:
+1. **Confirmed entries only** — a function counts only if there is a real
+   `CALL` to its address from elsewhere. `LINK` scanning over-generates: byte
+   0x08 inside a function body looks like a prologue and spawns a "function"
+   that is actually the tail of a neighboring one (visible as clusters like
+   0xFA05A9 / 0xFA05D1 / 0xFA05D9 a couple dozen bytes apart).
+2. **Code region only** — recursion follows calls into the `0xF8xxxx` table
+   region as well, where data decoded as code yields huge bogus functions.
 
-Результат (`9213308A` vs `9168320A`, регион `0xF9C000–0xFF0000`):
+Result (`9213308A` vs `9168320A`, region `0xF9C000–0xFF0000`):
 
 ```
-DKOML2:  5269 сырых -> 1562 подтверждённых функций
-HKOML2:  4425 сырых -> 1547 подтверждённых функций
+DKOML2:  5269 raw -> 1562 confirmed functions
+HKOML2:  4425 raw -> 1547 confirmed functions
 
-точное совпадение по сигнатуре: 1101/1562 (70.5%) DK, 1078/1547 (69.7%) HK
-не совпало: 461 только в DK, 469 только в HK
-  из них 96 имеют в HK функцию той же «формы» (одна и та же функция,
-          мелкая правка -- самый интересный класс кандидатов)
-  и 365 не имеют аналога вовсе
+exact signature match: 1101/1562 (70.5%) DK, 1078/1547 (69.7%) HK
+unmatched: 461 only in DK, 469 only in HK
+  of these, 96 have a function in HK of the same "shape" (same function,
+            minor edit -- the most interesting class of candidates)
+  and 365 have no counterpart at all
 ```
 
-**Это ключевое достижение**: побайтовый diff давал ~80% различий и ноль
-полезного сигнала, структурное сравнение выравнивает 70% кода и сужает поиск
-с «полмегабайта» до ~460 функций, а самый вероятный класс кандидатов — до 96.
+**This is a key breakthrough**: a byte-by-byte diff gave ~80% differences and
+zero useful signal, while structural comparison aligns 70% of the code and
+narrows the search from "half a megabyte" to ~460 functions, and the most
+likely candidate class down to 96.
 
-Команды для воспроизведения:
+Commands to reproduce:
 
 ```
 python3 tools/f2mc_cfg.py DKOML2/9213308A.0pa --range 0xF9C000,0xFF0000 --json dk.json
 python3 tools/f2mc_cfg.py HKOML2/9168320A.0pa --range 0xF9C000,0xFF0000 --json hk.json
 python3 tools/f2mc_compare.py dk.json hk.json
-python3 tools/f2mc_cfg.py DKOML2/9213308A.0pa --func 0xFA012D   # дизасм одной функции
+python3 tools/f2mc_cfg.py DKOML2/9213308A.0pa --func 0xFA012D   # disassemble a single function
 ```
 
-## ★ ГЛАВНАЯ НАХОДКА (2026-08-03): таблица атрибутов индикатора передачи
+## ★ MAIN FINDING (2026-08-03): Gear Indicator Attribute Table
 
-### Что найдено
+### What Was Found
 
-В области данных, **непосредственно перед таблицей символов индикатора
-передачи**, лежит 4-байтовое поле, которое идеально разделяет два семейства:
+In the data region, **immediately before the gear indicator symbol table**,
+sits a 4-byte field that cleanly separates the two families:
 
-| Семейство | 4 байта перед таблицей символов | Вариантов |
+| Family | 4 bytes before symbol table | Count |
 |---|---|---|
-| DKOML2 (с рамкой) | **`01 02 01 01`** | **4 из 4** |
-| HKOML2 (без рамки) | `00 00 00 FF` (заполнитель) | **9 из 9** |
+| DKOML2 (with box) | **`01 02 01 01`** | **4 of 4** |
+| HKOML2 (without box) | `00 00 00 FF` (padding) | **9 of 9** |
 
-**13 прошивок из 13, ни одного исключения.** Это не шум сборки: у каждого
-из 13 файлов свой адрес таблицы (компоновка разная), но содержимое этого
-поля строго следует семейству.
+**13 of 13 firmwares, zero exceptions.** This is not build noise: each of the
+13 files has a different table address (different layout), yet the contents of
+this field strictly follow the family.
 
-Сама таблица символов (одинаковая в обоих семействах, 61 байт):
+The symbol table itself (identical in both families, 61 bytes):
 
 ```
 " 1234567         <>      1234567     PRPN NND        SM     C"
       ^^^^^^^                ^^^^^^^      ^^^^^^^^        ^^
-      номера передач         номера       P R N D         Sport/Manual
+      gear numbers           numbers      P R N D         Sport/Manual
 ```
 
-### Как найдена
+### How It Was Found
 
-Не дизассемблированием, а поиском ASCII-строк в области данных
-`0xF80000-0xF9BFFF` — той самой, что по карте энтропии оказалась таблицами.
-Строка с `PRND` и номерами передач нашлась в обеих прошивках, после чего
-сравнение окрестностей дало расхождение в 4 байтах.
+Not by disassembly, but by searching ASCII strings in the data region
+`0xF80000-0xF9BFFF` — the same region that the entropy map revealed to be
+tables. The string containing `PRND` and gear numbers was found in both
+firmwares, and comparing their neighborhoods revealed the 4-byte discrepancy.
 
-### Подтверждение по коду
+### Code Confirmation
 
-Найдены все места вида `ZEXTW; ADDL A,#imm32; MOVL RL2,A` (индексированная
-выборка из таблицы): 41 штука в DKOML2, 36 в HKOML2. Таблицы группы
-индикатора передачи сопоставляются один в один:
+Found all sites of the form `ZEXTW; ADDL A,#imm32; MOVL RL2,A` (indexed table
+lookup): 41 in DKOML2, 36 in HKOML2. The tables in the gear indicator group map
+one-to-one:
 
-| DKOML2 | HKOML2 | содержимое |
+| DKOML2 | HKOML2 | Contents |
 |---|---|---|
-| **`0xF83C60` ← код `0xFAFB83`** | **отсутствует, ссылок нет** | **`01 02 01 01`** |
+| **`0xF83C60` ← code `0xFAFB83`** | **absent, no references** | **`01 02 01 01`** |
 | `0xF83C64` ← `0xFAFCCC` | `0xF82000` ← `0xFBF75F` | ` 1234567...` |
 | `0xF83C74` ← `0xFAFCBC` | `0xF82010` ← `0xFBF74E` | ` <>` |
-| `0xF83C78` ← 4 места | `0xF82014` ← 4 места | номера передач |
-| `0xF83C88` ← 2 места | `0xF82024` ← 2 места | ` PRPN NND` |
-| `0xF83C98` ← 2 места | `0xF82034` ← 2 места | ` SM` |
-| `0xF83CB8` ← `0xFBD0E3` | `0xF82054` ← `0xFBFC9C` | числовая таблица |
+| `0xF83C78` ← 4 sites | `0xF82014` ← 4 sites | gear numbers |
+| `0xF83C88` ← 2 sites | `0xF82024` ← 2 sites | ` PRPN NND` |
+| `0xF83C98` ← 2 sites | `0xF82034` ← 2 sites | ` SM` |
+| `0xF83CB8` ← `0xFBD0E3` | `0xF82054` ← `0xFBFC9C` | numeric table |
 
-**У всех таблиц группы есть точный аналог в HKOML2 — кроме одной.**
-DKOML2 делает на одну индексированную выборку больше.
+**Every table in the group has an exact counterpart in HKOML2 — except one.**
+DKOML2 performs one extra indexed lookup.
 
-Код выборки (DKOML2 9213308A, функция `0xFAFAA6`):
+Lookup code (DKOML2 9213308A, function `0xFAFAA6`):
 
 ```
 FAFB7D: CALL 0xFAF86D
-FAFB80: MOV  A, [0x0CFD]        ; индекс/селектор из ОЗУ
+FAFB80: MOV  A, [0x0CFD]        ; index/selector from RAM
 FAFB83: ZEXTW
-FAFB84: ADDL A, 0x00F83C60      ; + база = блок 01 02 01 01
-FAFB89: MOVL RL2,A              ; RL2 = &attr[индекс]
-FAFB8B: MOV  A,@RL2+0x00        ; A = attr[индекс]
-FAFB8E: MOVW [0x0CF6],A         ; результат в ОЗУ 0x0CF6
+FAFB84: ADDL A, 0x00F83C60      ; + base = block 01 02 01 01
+FAFB89: MOVL RL2,A              ; RL2 = &attr[index]
+FAFB8B: MOV  A,@RL2+0x00        ; A = attr[index]
+FAFB8E: MOVW [0x0CF6],A         ; result to RAM 0x0CF6
 ```
 
-Трассировка ОЗУ:
-- `0x0CFD` (индекс) — 3 обращения, все в модуле индикатора
-  (`0xFAF824` запись, `0xFAFB80` чтение, `0xFAFDA7` запись)
-- `0x0CF6` (результат) — 4 записи (одна из них наша, `0xFAFB8E`) и ровно
-  **одно** чтение: геттер по `0xFAFEFD`
-  (`если условие -> вернуть 0, иначе вернуть RAM[0x0CF6]`)
+RAM trace:
+- `0x0CFD` (index) — 3 accesses, all in the indicator module (`0xFAF824`
+  write, `0xFAFB80` read, `0xFAFDA7` write)
+- `0x0CF6` (result) — 4 writes (one of them ours, `0xFAFB8E`) and exactly
+  **one** read: a getter at `0xFAFEFD` (`if condition -> return 0, else return
+  RAM[0x0CF6]`)
 
-### Что это, вероятно, значит
+### What This Likely Means
 
-По маркировке платы DKOML2 — это `PL2-**DKG** E89`, то есть приборка под
-преселективную коробку (Doppelkupplungsgetriebe). Рамка вокруг передачи —
-это, скорее всего, **штатный стиль отображения варианта DKG**, а не
-случайное отличие. Значения `01 02 01 01` выглядят как «стиль/вариант
-отрисовки» для 4 индексов.
+By board marking, DKOML2 is `PL2-**DKG** E89`, i.e., a cluster for the
+dual-clutch transmission (Doppelkupplungsgetriebe). The box around the gear is
+most likely the **standard display style for the DKG variant**, not an
+accidental difference. The values `01 02 01 01` look like a "rendering
+style/variant" for 4 indices.
 
-### ⚠️ Что НЕ доказано
+### ⚠️ What Is NOT Proven
 
-Не прослежен путь от `RAM[0x0CF6]` до собственно отрисовки рамки. Доказано
-следующее: (а) поле строго разделяет семейства на всех 13 прошивках,
-(б) оно лежит внутри группы данных индикатора передачи, (в) в DKOML2 у
-него есть собственная выборка, а в HKOML2 ссылок на это место нет вовсе,
-(г) это единственная таблица группы без пары. Это сильный кандидат, но
-формально ещё не «вот код, рисующий квадрат».
+The path from `RAM[0x0CF6]` to the actual drawing of the box has not been
+traced yet. What is proven: (a) the field strictly separates the families
+across all 13 firmwares, (b) it sits inside the gear indicator data group,
+(c) DKOML2 has its own lookup for it while HKOML2 has no references to that
+location at all, (d) it is the only unpaired table in the group. It is a strong
+candidate, but formally not yet "here is the code that draws the box".
+## Analysis of 96 "structurally identical" functions — negative result
 
-## Разбор 96 «одинаковых по форме» функций — результат отрицательный
+Checked as planned. **Conclusion: these are mostly not what we're looking for.** On closer inspection, the "closest" pairs turned out to be:
 
-Проверены, как и планировалось. **Вывод: это в основном не то.** Самые
-«тесные» пары при ближайшем рассмотрении оказались:
+1. **Equivalent code generation.** Example, pair `0xFA2545`/`0xFA16B2`:
+   BOX does `MOVN A,#3; ANDW A`, NOBOX does `AND A, 0x03`. It is the exact same
+   "apply mask 3" operation, just different encodings.
+2. **The same thing, masked by operand width.** Pair
+   `0xFA66BA`/`0xFA57D7` (similarity 0.9997): BOX masks `& 0x0001`,
+   NOBOX masks `& 0xFF01`. It looks like a difference, but the result is written
+   by the **byte** instruction `MOV @RW5+0x00,A`, so the upper bits
+   are discarded and both masks are equivalent.
+3. **Diff alignment artifacts.** With repeated mnemonics, SequenceMatcher
+   picks an arbitrary insertion point, and the "difference" lands
+   on an instruction that is present in both firmwares.
 
-1. **Эквивалентной кодогенерацией.** Пример, пара `0xFA2545`/`0xFA16B2`:
-   BOX делает `MOVN A,#3; ANDW A`, NOBOX — `AND A, 0x03`. Это одна и та же
-   операция «наложить маску 3», просто разные кодировки.
-2. **Тем же самым, но замаскированным разрядностью.** Пара
-   `0xFA66BA`/`0xFA57D7` (сходство 0.9997): BOX маскирует `& 0x0001`,
-   NOBOX — `& 0xFF01`. Выглядит как разница, но результат пишется
-   **байтовой** командой `MOV @RW5+0x00,A`, поэтому старшие биты
-   отбрасываются и обе маски эквивалентны.
-3. **Артефактами выравнивания diff.** SequenceMatcher при повторяющихся
-   мнемониках произвольно выбирает точку вставки, и «разница» оказывается
-   на инструкции, которая есть в обеих прошивках.
+Tested the hypothesis that "the families were built with different compilers" — **not
+confirmed**: the frequency of the `MOVN→ANDW` idiom is practically identical
+(93.6 vs. 95.2 per 10,000 instructions), and the mnemonic distributions overall
+match (ratios 0.89-1.21). So these are isolated code-generation differences
+rather than a systematic toolchain shift.
 
-Проверялась гипотеза «семейства собраны разными компиляторами» — **не
-подтвердилась**: частота идиомы `MOVN→ANDW` практически одинакова
-(93.6 против 95.2 на 10 тыс. инструкций), распределения мнемоник в целом
-совпадают (отношения 0.89-1.21). Значит это единичные различия
-кодогенерации, а не системный сдвиг тулчейна.
+Also fixed a methodological error: originally, matches for
+"box-only" functions were searched only among "nobox-only" functions, even though a function can
+be present in some HKOML2 variants and not appear in either list.
+After matching against the **entire** HKOML2 pool (1,971 signatures from 9
+variants), 62 truly family-unique functions remained
+(down from "103"). The largest of them, `0xFEC638`, was analyzed — it is a
+peripheral shutdown procedure (clears `IO[0x2D]`, `IO[0x5E]`,
+`IO[0x50]`... according to mask bits) and has nothing to do with the display.
 
-Дополнительно исправлена методическая ошибка: изначально соответствие для
-«box-only» функций искалось только среди «nobox-only», хотя функция может
-присутствовать в части вариантов HKOML2 и не попасть ни в один список.
-После сопоставления со **всем** пулом HKOML2 (1971 сигнатура из 9
-вариантов) осталось 62 действительно уникальные для семейства функции
-(было «103»). Крупнейшая из них, `0xFEC638`, разобрана — это процедура
-отключения периферии (по битам маски гасит `IO[0x2D]`, `IO[0x5E]`,
-`IO[0x50]`...), к дисплею отношения не имеет.
+**Lesson:** comparing by mnemonic sequence is simultaneously too
+coarse (ignores operands, where constants live) and too sensitive
+(any equivalent re-encoding breaks the hash). To find the feature difference,
+searching by data proved many times more productive than searching by code.
 
-**Урок:** сравнение по последовательности мнемоник одновременно слишком
-грубое (игнорирует операнды, где сидят константы) и слишком чувствительное
-(любая эквивалентная перекодировка ломает хеш). Для поиска отличия признака
-поиск по данным оказался кратно продуктивнее поиска по коду.
+## Another decoder bug found along the way (0x6F)
 
-## Ещё один баг декодера, найденный по ходу (0x6F)
+The length rule for `0x6F` was specified as an arbitrary list of bytes
+(`0x20,0x21,0x22,0x23,0x28,0x29,0x2A,0x2B`). Per the spec, the 3-byte forms
+(with a trailing d8) are `b0=0` and (`h∈{3,4}` or `h=2 & b3=0`), where
+`h` = upper nibble of byte 2. The old list both included extra encodings
+with `b0=1` and — worse — **completely missed the `h=3/h=4` range
+(byte 2 `0x30-0x4F`)**, meaning all `MOV A,@RLn+d8` / `MOV @RLn+d8,A`
+were decoded one byte too short. That is exactly what tripped up the
+attribute lookup: `6F 44 00` was read as a two-byte "0x6F/0x44" plus a phantom
+`NOP`. Fixed; operands are now rendered (`reg6f` refers to `RL0-RL3`,
+24-bit pointer registers, not `RW`).
 
-Правило длины для `0x6F` было задано произвольным списком байтов
-(`0x20,0x21,0x22,0x23,0x28,0x29,0x2A,0x2B`). По спеке 3-байтовые формы
-(с хвостовым d8) — это `b0=0` и (`h∈{3,4}` или `h=2 & b3=0`), где
-`h` = старший полубайт байта 2. Старый список и включал лишние кодировки
-с `b0=1`, и — что хуже — **полностью пропускал диапазон `h=3/h=4`
-(байт2 `0x30-0x4F`)**, то есть все `MOV A,@RLn+d8` / `MOV @RLn+d8,A`
-декодировались на байт короче. Именно на этом споткнулась выборка
-атрибута: `6F 44 00` читалось как двухбайтовая «0x6F/0x44» плюс мнимый
-`NOP`. Исправлено, операнды теперь отрисовываются (`reg6f` — это `RL0-RL3`,
-24-битные регистры-указатели, а не `RW`).
+## Cross-check against DBC-mega-merge (2026-08-03)
 
-## Перекрёстная проверка по DBC-mega-merge (2026-08-03)
+The project `~/Work/Develop/BMW/DBC-mega-merge`
+(github.com/Maseg535/E90-and-e8x-DBC-mega-merge-project) had previously **not been used**
+in the firmware analysis — an oversight, as it is directly relevant.
+386 messages, 430 signals, with empirical additions from a HIL bench.
 
-Проект `~/Work/Develop/BMW/DBC-mega-merge`
-(github.com/Maseg535/E90-and-e8x-DBC-mega-merge-project) ранее в разборе
-прошивок **не использовался** — упущение, он напрямую относится к делу.
-386 сообщений, 430 сигналов, с эмпирическими добавлениями с HIL-стенда.
+### What confirms the finding
 
-### Что подтверждает находку
+**`0x1D2` (466) `TransmissionDataDisplay`, sender EGS, receiver Kombi:**
 
-**`0x1D2` (466) `TransmissionDataDisplay`, отправитель EGS, получатель Kombi:**
-
-| Сигнал | Биты | Значение |
+| Signal | Bits | Meaning |
 |---|---|---|
-| `ShiftLeverPosition` | 0-3 | 1=P, 2=R, 4=N, 8=D (HIL-подтверждено) |
-| `GearAct` | 12-15 | raw-4 = передача 1..6, активен только в Sport/Manual |
-| `SportButtonState` | 26 | кнопка Sport |
-| **`ShiftLeverMode`** | **32-33 (2 бита)** | **0=Drive/Normal, 2=Sport/Manual** |
-| `xFF` | 40-47 | **байт режима, специфичный для M3 DCT**; на ZF 6HP19 всегда 0xFF |
+| `ShiftLeverPosition` | 0-3 | 1=P, 2=R, 4=N, 8=D (HIL-confirmed) |
+| `GearAct` | 12-15 | raw-4 = gear 1..6, active only in Sport/Manual |
+| `SportButtonState` | 26 | Sport button |
+| **`ShiftLeverMode`** | **32-33 (2 bits)** | **0=Drive/Normal, 2=Sport/Manual** |
+| `xFF` | 40-47 | **mode byte specific to M3 DCT**; always 0xFF on ZF 6HP19 |
 
-Комментарий в DBC: *«Dashboard shows D1-D6 in Normal, S1-S6 in Sport,
-M1-M6 in Manual»*.
+Comment in the DBC: *"Dashboard shows D1-D6 in Normal, S1-S6 in Sport,
+M1-M6 in Manual"*.
 
-**Два независимых совпадения с найденной таблицей атрибутов:**
+**Two independent matches with the discovered attribute table:**
 
-1. `ShiftLeverMode` — поле шириной **2 бита**, то есть 4 возможных значения.
-   Найденная таблица `01 02 01 01` — ровно **4 байта**. Индексация
-   2-битным полем 4-байтовой таблицы сходится.
-2. Символьная таблица прошивки ложится на описанное поведение:
-   `" 1234567  <>  1234567  PRPN NND  SM  C"` — цифры передач,
-   буквы `P R N D` и **`SM`** = Sport / Manual, ровно те режимы, что
-   документированы в DBC.
+1. `ShiftLeverMode` is a **2-bit**-wide field, i.e., 4 possible values.
+   The discovered table `01 02 01 01` is exactly **4 bytes**. Indexing
+   a 4-byte table with a 2-bit field lines up.
+2. The firmware's character table matches the documented behavior:
+   `" 1234567  <>  1234567  PRPN NND  SM  C"` — gear digits,
+   the letters `P R N D`, and **`SM`** = Sport / Manual, the exact modes
+   documented in the DBC.
 
-**`0x304` (772) `Status_Gang` / `GearDisplay`** — перечисление состояний
-селектора: 0xE3=Park, 0xC2=Reverse, 0xD1=Neutral, 0xC1=Gear1_Sport,
-0xC5..0xCA=Gear1..Gear6, плюс переходные состояния.
+**`0x304` (772) `Status_Gang` / `GearDisplay`** — enumeration of selector
+states: 0xE3=Park, 0xC2=Reverse, 0xD1=Neutral, 0xC1=Gear1_Sport,
+0xC5..0xCA=Gear1..Gear6, plus transitional states.
 
-**DKG — отдельный узел на шине** со своими сообщениями:
+**DKG is a separate node on the bus** with its own messages:
 `0x0B8 Torque_request_DCT`, `0x37D Status_DKG`, `0x3B1 TransmissionData3`
-(последнее принимается узлом Kombi).
+(the latter is received by the Kombi node).
 
-### Подтверждение со стороны сообщества
+### Confirmation from the community
 
-Форумы (e90post, NA M3 forums, SpoolStreet) сходятся на том, что:
-- у машин с DCT/DKG **приборка показывает передачу иначе**, чем у обычного
-  автомата — это известное различие, а не аномалия конкретного экземпляра;
-- **попытки получить DCT-отображение на автомате одним кодированием не
-  удавались** — что в точности совпадает с ранее доказанным здесь фактом
-  (FSW/PSW побитово идентичны, `SPA_IST_GANG_ENABLE` и `GETRIEBE_ART` тоже).
+Forums (e90post, NA M3 forums, SpoolStreet) agree that:
+- on DCT/DKG cars, **the cluster displays the gear differently** than on a standard
+  automatic — this is a known difference, not an anomaly of a specific unit;
+- **attempts to get DCT-style display on an automatic via coding alone have not
+  succeeded** — which matches exactly the fact proven earlier here
+  (FSW/PSW are bitwise identical, and so are `SPA_IST_GANG_ENABLE` and `GETRIEBE_ART`).
 
-То есть внешние источники независимо подтверждают: различие заложено в
-вариант приборки, а не в настройки. Это ровно то, что показала находка
-`01 02 01 01` (4 из 4 DKOML2 против 9 из 9 HKOML2).
+In other words, external sources independently confirm: the difference is built into
+the cluster variant, not the coding settings. That is exactly what the
+`01 02 01 01` finding showed (4 of 4 DKOML2 vs. 9 of 9 HKOML2).
 
-### Что НЕ удалось (чтобы не повторять)
+### What did NOT work (so we don't repeat it)
 
-Попытка найти в прошивке таблицу фильтров CAN, чтобы связать код с
-конкретными ID, **провалилась двумя способами**:
-- поиск ID как 2-байтовых значений — чистый шум: в 500 КБ любая пара байт
-  встречается десятки раз, все ID «нашлись» во всех прошивках;
-- поиск последовательностей возрастающих ID с постоянным шагом — артефакты:
-  находятся инкрементные байтовые узоры в данных (`0B1 0B3 0B5 0B7...`), а
-  высокий процент «известных DBC» объясняется лишь плотностью реальных ID
-  в диапазоне 0x0A0-0x0C0.
+An attempt to find a CAN filter table in the firmware in order to link code to
+specific IDs **failed in two ways**:
+- searching for IDs as 2-byte values is pure noise: in 500 KB any pair of bytes
+  occurs dozens of times, so every ID was "found" in every firmware;
+- searching for sequences of increasing IDs with a constant step yields artifacts:
+  it finds incrementing byte patterns in data (`0B1 0B3 0B5 0B7...`), and the
+  high percentage of "known DBC" hits is explained merely by the density of real IDs
+  in the 0x0A0-0x0C0 range.
 
-Правильный путь: у MB90F395HA **встроенный CAN-контроллер**, идентификаторы
-пишутся кодом в его регистры сообщений при инициализации. Искать надо не
-таблицу констант в данных, а код инициализации, пишущий в регистры CAN
-(область I/O). Это отдельная задача.
+The right approach: the MB90F395HA has a **built-in CAN controller**, so IDs
+are written by code into its message registers during initialization. We should look not for a
+table of constants in data, but for initialization code writing to CAN registers
+(I/O space). That is a separate task.
 
-### Репозитории с github.com/topics/e90
+### Repositories from github.com/topics/e90
 
-Всего 8, полезного нового мало:
-- `veikkos/e90-can-cluster` и `ilicmiljan/open-can-controller` — **уже были
-  в списке ссылок** этого проекта. У veikkos есть подтверждение концепции:
-  кластер показывает передачу плюс «gear extension» (M/S/P/A/N), но ни
-  рамка, ни различия комплектаций там не документированы.
-- `Maseg535/E90-and-e8x-DBC-mega-merge-project` — это и есть локальный
-  DBC-проект, разобранный выше; самый ценный из всех.
-- Остальные (`kmalinich/node-bmw-client`, `nberlette/bmw-dbc`,
-  `TeksuSiK/e87-cluster-simhub`, `foxpress-design/BimmerDimmer`) —
-  про шину и симуляторы, к внутреннему устройству прошивки отношения нет.
+8 in total, little useful new material:
+- `veikkos/e90-can-cluster` and `ilicmiljan/open-can-controller` — **were already
+  in this project's reference list**. veikkos has a proof of concept:
+  the cluster shows the gear plus a "gear extension" (M/S/P/A/N), but neither
+  the box/border nor variant differences are documented there.
+- `Maseg535/E90-and-e8x-DBC-mega-merge-project` — this is the local
+  DBC project analyzed above; the most valuable of the lot.
+- The rest (`kmalinich/node-bmw-client`, `nberlette/bmw-dbc`,
+  `TeksuSiK/e87-cluster-simhub`, `foxpress-design/BimmerDimmer`) are
+  about the bus and simulators, unrelated to firmware internals.
 
-## ★ Распаковщик 0x1D2 найден. Гипотеза про 0x0CFD — опровергнута, но цепочка замкнулась
+## ★ 0x1D2 unpacker found. Hypothesis about 0x0CFD — refuted, yet the chain closed
 
-### Как искал
+### How it was found
 
-Не по CAN ID (это уже проваливалось), а **от переменной назад**. У `0x0CFD`
-было два писателя. `0xFAFDA7` оказался массовым сбросом (`MOVN A,#0` и серия
-обнулений `0x0D02/0x0D01/0x0D00/0x0CFF/0x0CFE/0x0CFD/...`). Настоящий
-источник — `0xFAF824` внутри функции `0xFAF7FF`.
+Not by CAN ID (that had already failed), but **working backward from the variable**. `0x0CFD`
+had two writers. `0xFAFDA7` turned out to be a bulk reset (`MOVN A,#0` and a series
+of zero writes to `0x0D02/0x0D01/0x0D00/0x0CFF/0x0CFE/0x0CFD/...`). The real
+source is `0xFAF824` inside function `0xFAF7FF`.
 
-### Функция 0xFAF7FF — распаковщик приёмного буфера
+### Function 0xFAF7FF — receive buffer unpacker
 
 ```
 FAF7FF: PUSHW RLST(0x01)
-FAF801: CLRB [0x2632]:0          ; сбросить флаг "сообщение обновилось"
-FAF805: MOV A,[0x4140] & 0x0F -> [0x0D02]    ; B0, биты 0-3
-FAF80D: MOV A,[0x4141] >> 4   -> [0x0D01]    ; B1, биты 4-7
-FAF817: MOV A,[0x4144] & 0x0F -> [0x0D00]    ; B4, биты 0-3
-FAF81F: MOV A,[0x4141] & 0x03 -> [0x0CFD]    ; B1, биты 0-1  <-- наш индекс
-FAF827: BBS [0x09FB]:3, FAF856   ; гейт по биту кодирования
-FAF82C: MOV A,[0x4145] & 0x0F -> [0x0D07] младший ниббл  ; B5
-FAF83E: MOV A,[0x4145] >> 4   -> [0x0D07] старший ниббл  ; B5
-FAF856: BBS [0x2632]:0, FAF801   ; обновилось во время чтения -> перечитать
+FAF801: CLRB [0x2632]:0          ; clear "message updated" flag
+FAF805: MOV A,[0x4140] & 0x0F -> [0x0D02]    ; B0, bits 0-3
+FAF80D: MOV A,[0x4141] >> 4   -> [0x0D01]    ; B1, bits 4-7
+FAF817: MOV A,[0x4144] & 0x0F -> [0x0D00]    ; B4, bits 0-3
+FAF81F: MOV A,[0x4141] & 0x03 -> [0x0CFD]    ; B1, bits 0-1  <-- our index
+FAF827: BBS [0x09FB]:3, FAF856   ; gate on coding bit
+FAF82C: MOV A,[0x4145] & 0x0F -> [0x0D07] low nibble   ; B5
+FAF83E: MOV A,[0x4145] >> 4   -> [0x0D07] high nibble  ; B5
+FAF856: BBS [0x2632]:0, FAF801   ; updated during read -> re-read
 FAF85D: RET
 ```
 
-Обрамление `CLRB флаг` … `BBS флаг, →назад` — классический цикл повторного
-чтения на случай, если прерывание обновило буфер посреди разбора. Так читают
-именно приёмный буфер CAN, что подтверждает природу области `0x4140`.
+The `CLRB flag` … `BBS flag, →back` framing is a classic retry
+loop in case an interrupt updates the buffer mid-parse. That is precisely how
+a CAN receive buffer is read, confirming the nature of the `0x4140` region.
 
-### Сверка всех полей с DBC (BO_ 466, DLC 6)
+### Check of all fields against DBC (BO_ 466, DLC 6)
 
-| Прошивка | Сигнал DBC | Совпало |
+| Firmware | DBC signal | Match |
 |---|---|---|
-| B0 биты 0-3 → `0x0D02` | `ShiftLeverPosition` (0\|4) | да |
-| B1 биты 4-7 → `0x0D01` | `GearAct` (12\|4) | да |
-| B4 биты 0-3 → `0x0D00` | `ShiftLeverMode` (32\|2), надмножество | да |
-| **B1 биты 0-1 → `0x0CFD`** | **в DBC не описано** | — |
-| B5 нибблы → `0x0D07` | `xFF` (40\|8), байт режима M3 DCT | да |
+| B0 bits 0-3 → `0x0D02` | `ShiftLeverPosition` (0\|4) | yes |
+| B1 bits 4-7 → `0x0D01` | `GearAct` (12\|4) | yes |
+| B4 bits 0-3 → `0x0D00` | `ShiftLeverMode` (32\|2), superset | yes |
+| **B1 bits 0-1 → `0x0CFD`** | **undocumented in DBC** | — |
+| B5 nibbles → `0x0D07` | `xFF` (40\|8), M3 DCT mode byte | yes |
 
-Читаются ровно 6 подряд идущих байт `0x4140-0x4145`, и DLC сообщения по DBC
-тоже 6. Пять независимых полей совпали с описанием `0x1D2`.
+Exactly 6 consecutive bytes `0x4140-0x4145` are read, and the message DLC in the DBC
+is also 6. Five independent fields matched the `0x1D2` description.
 
-### ❌ Гипотеза опровергнута
+### ❌ Hypothesis refuted
 
-**`0x0CFD` — это НЕ `ShiftLeverMode`.** `ShiftLeverMode` по DBC лежит в
-байте 4 (биты 32-33), и прошивка кладёт его в `0x0D00`, а не в `0x0CFD`.
+**`0x0CFD` is NOT `ShiftLeverMode`.** In the DBC, `ShiftLeverMode` lies in
+byte 4 (bits 32-33), and the firmware puts it in `0x0D00`, not `0x0CFD`.
 
-**`0x0CFD` = байт 1, биты 0-1.** В DBC биты 8-11 сообщения `0x1D2` не
-описаны вообще (0-3 = ShiftLeverPosition, 4-7 = его XOR, 12-15 = GearAct),
-то есть это **недокументированное двухбитное поле**. Форма гипотезы
-(двухбитное поле из `0x1D2` индексирует 4-байтовую таблицу) оказалась
-верной, конкретное поле — нет.
+**`0x0CFD` = byte 1, bits 0-1.** In the DBC, bits 8-11 of message `0x1D2` are not
+described at all (0-3 = ShiftLeverPosition, 4-7 = its XOR, 12-15 = GearAct),
+so this is an **undocumented two-bit field**. The shape of the hypothesis
+(a two-bit field from `0x1D2` indexes a 4-byte table) turned out to be
+right; the specific field was wrong.
 
-### ✅ Зато третье независимое разделение семейств
+### ✅ Instead, a third independent family split
 
-Поиск идиомы `MOV A,[src]; MOVN A,#3; ANDW A; MOV [dst],A` по всем 13:
+Searching for the idiom `MOV A,[src]; MOVN A,#3; ANDW A; MOV [dst],A` across all 13:
 
-| Семейство | Выборка из `[0x4141]` | Вариантов |
+| Family | Read from `[0x4141]` | Variants |
 |---|---|---|
-| DKOML2 | **есть** | **4 из 4** |
-| HKOML2 | нет (их двухбитные выборки по другим адресам) | **0 из 9** |
+| DKOML2 | **present** | **4 of 4** |
+| HKOML2 | absent (their 2-bit reads target other addresses) | **0 of 9** |
 
-Адрес-источник `0x4141` **одинаков во всех 4 сборках DKOML2**, хотя
-адрес-приёмник плавает (`0x0CFD`, `0x0B11`, `0x0B23`, `0x0B24`) — значит
-буфер лежит по фиксированному адресу, а не размещается компилятором.
+The source address `0x4141` is **identical in all 4 DKOML2 builds**, even though
+the destination address varies (`0x0CFD`, `0x0B11`, `0x0B23`, `0x0B24`) — meaning
+the buffer lives at a fixed address rather than being placed by the compiler.
 
-### Сравнение распаковщиков бок о бок
+### Side-by-side comparison of the unpackers
 
-HKOML2 (9119936B, `0xFBF39E`, буфер `0x0332`):
+HKOML2 (9119936B, `0xFBF39E`, buffer `0x0332`):
 
 ```
-FBF39E: [0x0332] & 0x0F -> [0x1206]   ; B0 биты 0-3
-FBF3A6: [0x0333] >> 4   -> [0x1205]   ; B1 биты 4-7
-FBF3B0: [0x0336] & 0x0F -> [0x1204]   ; B4 биты 0-3   (= base+4)
-FBF3B8: BBS [0x0F03]:3, FBF3BD        ; тот же гейт, но тело пустое
+FBF39E: [0x0332] & 0x0F -> [0x1206]   ; B0 bits 0-3
+FBF3A6: [0x0333] >> 4   -> [0x1205]   ; B1 bits 4-7
+FBF3B0: [0x0336] & 0x0F -> [0x1204]   ; B4 bits 0-3   (= base+4)
+FBF3B8: BBS [0x0F03]:3, FBF3BD        ; same gate, but empty body
 FBF3CB: RET
 ```
 
-Одно и то же сообщение, одна и та же раскладка полей, тот же гейт по биту
-кодирования. **Различие ровно в одном: DKOML2 дополнительно извлекает
-B1 биты 0-1.** Плюс DKOML2 обрабатывает B5 (байт M3 DCT), а у HKOML2 тело
-гейта пустое — переход ведёт на следующую же инструкцию.
+Same message, same field layout, same coding-bit gate.
+**The difference is in exactly one thing: DKOML2 additionally extracts
+B1 bits 0-1.** Plus DKOML2 handles B5 (the M3 DCT byte), while HKOML2 has an empty
+gate body — the branch jumps straight to the very next instruction.
 
-### Цепочка данных теперь замкнута
+### The data chain is now closed
 
 ```
-CAN 0x1D2, байт 1, биты 0-1        (недокументированное поле, читает только DKG)
+CAN 0x1D2, byte 1, bits 0-1        (undocumented field, read only by DKG)
    -> RAM[0x0CFD]                  (FAF824)
-   -> индекс в таблицу 0xF83C60    (FAFB84, ADDL A,#0x00F83C60)
-      содержимое: 01 02 01 01      (4 из 4 DKOML2, 0 из 9 HKOML2)
+   -> index into table 0xF83C60    (FAFB84, ADDL A,#0x00F83C60)
+      contents: 01 02 01 01        (4 of 4 DKOML2, 0 of 9 HKOML2)
    -> RAM[0x0CF6]                  (FAFB8E)
-   -> геттер 0xFAFEFD              (единственный читатель)
-   -> ??? отрисовка                (остаётся недоказанным)
+   -> getter 0xFAFEFD              (sole reader)
+   -> ??? rendering                (remains unproven)
 ```
 
-Не хватает только последнего звена. Всё остальное подтверждено тремя
-независимыми семейными разделениями (таблица данных, выборка из неё,
-чтение поля из CAN) — каждое со счётом 4/4 против 0/9.
+Only the final link is missing. Everything else is confirmed by three
+independent family splits (data table, lookup into it,
+reading the field from CAN) — each with a score of 4/4 vs. 0/9.
 
-### Что стоит вернуть в проект DBC
+### Worth feeding back into the DBC project
 
-Найдено недокументированное поле: **`0x1D2`, байт 1, биты 0-1** — двухбитное,
-читается только приборками DKG и управляет стилем отображения передачи.
-В текущем DBC биты 8-11 этого сообщения не описаны.
+Found an undocumented field: **`0x1D2`, byte 1, bits 0-1** — two-bit,
+read only by DKG clusters, controlling the gear display style.
+In the current DBC, bits 8-11 of this message are undocumented.
 
 
-## ★★ ЦЕПОЧКА ЗАМКНУТА: найден код, рисующий рамку (2026-08-03)
+## ★★ CHAIN CLOSED: found the code that draws the box (2026-08-03)
 
-Геттер `0x0CF6` — это функция с входом **`0xFAFEB3`** (не `0xFAFEFD`, это
-инструкция внутри неё). Возвращает атрибут только если
-`([0x09FB] >> 6) == 2` (двухбитное поле кодирования), иначе 0.
+The getter for `0x0CF6` is the function entering at **`0xFAFEB3`** (not `0xFAFEFD`, which is an
+instruction inside it). It returns the attribute only if
+`([0x09FB] >> 6) == 2` (a two-bit coding field), otherwise 0.
 
-**Вызывающий ровно один: `0xFE6197`**, внутри функции **`0xFE616F`** — и это
-оказался код отрисовки индикатора передачи. Признаки: `CBNE A, 0x20`
-(сравнение с ASCII-пробелом из найденной таблицы символов), сборка строки из
-1 или 2 символов (`D` против `D3`/`S4`), центрирование
-`SUBW A,@RW3-0x0E; NEGW A; LSRW A` = `(ширина − ширина_текста)/2`.
+**There is exactly one caller: `0xFE6197`**, inside function **`0xFE616F`** — and this
+turned out to be the gear indicator rendering code. Signs: `CBNE A, 0x20`
+(comparison against the ASCII space from the discovered character table), building a string of
+1 or 2 characters (`D` vs. `D3`/`S4`), centering
+`SUBW A,@RW3-0x0E; NEGW A; LSRW A` = `(width − text_width)/2`.
 
-Атрибут кладётся в `RW6` (`FE619C`) и используется в трёх местах:
-
-```
-FE6257: A=RW6 / CMPW #2 / BNZ →   ; если 2 — тикает таймер мигания:
-FE625C:   now=[0xF9FF7A]; if now-[0x180C] > 50 -> инвертировать [0x2CDE]
-
-FE62DD: A=RW6 / CMPW #1 / BZ  → FE62EC   ; атрибут 1 -> рисовать рамку
-FE62E2: A=RW6 / CMPW #2 / BNZ → FE6346   ; не 2 -> без рамки
-FE62E7: A=[0x2CDE] / BZ       → FE6346   ; 2: рамка только в фазе мигания
-FE62EC: ─────── блок отрисовки рамки ───────
-FE6346: ─────── только текст, без рамки ───
-```
-
-Блок `FE62EC`:
+The attribute is stored in `RW6` (`FE619C`) and used in three places:
 
 ```
-FE62EC: MOVL A,0xAAAAAAAA -> CALLP [0xFDBA65]   ; 50% дизер-узор пера
-FE62F9: PUSHW RW0,RW2, #2      -> CALLP [0xFDBE94]  ; горизонт. линия (верх)
-FE630A: PUSHW RW0,RW2, RW4-1   -> CALLP [0xFDBE94]  ; горизонт. линия (низ)
-FE6318: PUSHW RW2, #3, A-2     -> CALLP [0xFDBED7]  ; вертик. линия (лево)
-FE6329: PUSHW RW0, #3, A-2     -> CALLP [0xFDBED7]  ; вертик. линия (право)
-FE633A: ...                    -> CALLP [0xFDBC98]  ; затем сам текст
+FE6257: A=RW6 / CMPW #2 / BNZ →   ; if 2 — tick the blink timer:
+FE625C:   now=[0xF9FF7A]; if now-[0x180C] > 50 -> toggle [0x2CDE]
+
+FE62DD: A=RW6 / CMPW #1 / BZ  → FE62EC   ; attribute 1 -> draw box
+FE62E2: A=RW6 / CMPW #2 / BNZ → FE6346   ; not 2 -> no box
+FE62E7: A=[0x2CDE] / BZ       → FE6346   ; 2: box only during blink phase
+FE62EC: ─────── box drawing block ───────
+FE6346: ─────── text only, no box ───────
 ```
 
-Что это горизонталь и вертикаль — проверено по самим примитивам. Оба
-сдвигают координаты на начало окна (`[0x1716]`=X, `[0x1718]`=Y):
-- `0xFDBE94` прибавляет X к **двум** аргументам и Y к **одному**
-  → две X-координаты + одна Y = **горизонтальная линия** (→ `0xFDEA3B`)
-- `0xFDBED7` прибавляет X к **одному** и Y к **двум**
-  → одна X + две Y = **вертикальная линия** (→ `0xFDEAC2`)
-
-Две горизонтальные + две вертикальные = **контур прямоугольника вокруг
-символа передачи. Это и есть искомый квадратик.**
-
-### Полная цепочка от шины до пикселей
+Block `FE62EC`:
 
 ```
-CAN 0x1D2, байт 1, биты 0-1      недокументированное поле, читают только DKG
+FE62EC: MOVL A,0xAAAAAAAA -> CALLP [0xFDBA65]   ; 50% dithered pen pattern
+FE62F9: PUSHW RW0,RW2, #2      -> CALLP [0xFDBE94]  ; horiz. line (top)
+FE630A: PUSHW RW0,RW2, RW4-1   -> CALLP [0xFDBE94]  ; horiz. line (bottom)
+FE6318: PUSHW RW2, #3, A-2     -> CALLP [0xFDBED7]  ; vert. line (left)
+FE6329: PUSHW RW0, #3, A-2     -> CALLP [0xFDBED7]  ; vert. line (right)
+FE633A: ...                    -> CALLP [0xFDBC98]  ; then the text itself
+```
+
+That these are horizontal and vertical was verified from the primitives themselves. Both
+offset coordinates by the window origin (`[0x1716]`=X, `[0x1718]`=Y):
+- `0xFDBE94` adds X to **two** arguments and Y to **one**
+  → two X coordinates + one Y = **horizontal line** (→ `0xFDEA3B`)
+- `0xFDBED7` adds X to **one** and Y to **two**
+  → one X + two Y = **vertical line** (→ `0xFDEAC2`)
+
+Two horizontal + two vertical = **a rectangle outline around the
+gear character. This is the box we were looking for.**
+
+### Full chain from bus to pixels
+
+```
+CAN 0x1D2, byte 1, bits 0-1      undocumented field, read only by DKG
   -> RAM[0x0CFD]                 FAF824   (4/4 DKOML2, 0/9 HKOML2)
-  -> attr = [0xF83C60][индекс]   FAFB84/FAFB8B, таблица 01 02 01 01
+  -> attr = [0xF83C60][index]    FAFB84/FAFB8B, table 01 02 01 01
   -> RAM[0x0CF6]                 FAFB8E
-  -> геттер 0xFAFEB3             гейт ([0x09FB]>>6)==2
-  -> рендер 0xFE616F, attr->RW6  FE619C
-  -> attr==1 : рамка постоянная
-     attr==2 : рамка мигающая (период 50 тиков)
-     иначе   : только текст, без рамки
-  -> рамка = 2 гориз. + 2 вертик. линии = прямоугольник
+  -> getter 0xFAFEB3             gate ([0x09FB]>>6)==2
+  -> renderer 0xFE616F, attr->RW6 FE619C
+  -> attr==1 : solid box
+     attr==2 : blinking box (50-tick period)
+     else    : text only, no box
+  -> box = 2 horiz. + 2 vert. lines = rectangle
 ```
 
-Значения таблицы `01 02 01 01` теперь читаются осмысленно: индексы 0, 2, 3
-дают **1** (рамка постоянно), индекс 1 даёт **2** (рамка мигает). У HKOML2
-таблицы нет, выборки нет, атрибут не вычисляется — ветка рисования рамки
-никогда не достигается.
+The table values `01 02 01 01` now make clear sense: indices 0, 2, 3
+yield **1** (solid box), index 1 yields **2** (blinking box). HKOML2 has no
+table, no lookup, and never computes the attribute — the box-drawing branch is
+never reached.
 
-### Оговорка о границах доказанного
+### Caveat on what is proven
 
-Примитивы линий (`0xFDBE94`/`0xFDBED7`) и узор `0xAAAAAAAA` присутствуют в
-**обоих** семействах (узор встречается 6-8 раз в каждой прошивке) — они
-общего назначения и используются другими элементами интерфейса. Различие не
-в наличии рисующего кода, а в том, что HKOML2 никогда не вычисляет атрибут,
-который бы эту ветку включил. Именно это и подтверждают три независимых
-семейных разделения со счётом 4/4 против 0/9.
+The line primitives (`0xFDBE94`/`0xFDBED7`) and the `0xAAAAAAAA` pattern are present in
+**both** families (the pattern appears 6-8 times in every firmware) — they are
+general-purpose and used by other UI elements. The difference is not
+in the presence of drawing code, but in the fact that HKOML2 never computes the attribute
+that would enable this branch. That is exactly what the three independent
+family splits (4/4 vs. 0/9) confirm.
 
 
-## ⚠️ ПОПРАВКА от владельца (2026-08-04): рамка НЕ связана с типом коробки
+## ⚠️ CORRECTION from the owner (2026-08-04): the box is NOT tied to transmission type
 
-Denis сообщил эмпирические данные, опровергающие интерпретацию «рамка = стиль
-отображения DKG»:
+Denis reported empirical data refuting the "box = DKG display
+style" interpretation:
 
-- у него **обычная АКПП ZF 6HP**, а квадратик рисуется;
-- по опросу других владельцев квадратик есть и с **GM 6L45**.
+- his car has a **regular ZF 6HP automatic**, yet the box is drawn;
+- from surveying other owners, the box is also present with the **GM 6L45**.
 
-Привязка к DKG была натяжкой: она строилась на маркировке платы
-`PL2-DKG E89` и форумных обсуждениях, а не на коде. **Считать опровергнутой.**
+The tie to DKG was a stretch: it was based on the board marking
+`PL2-DKG E89` and forum discussions rather than on code. **Consider it refuted.**
 
-### Но код это предсказывал — надо было заметить раньше
+### Yet the code predicted it — we should have noticed sooner
 
-Таблица по `0xF83C60` — ровно 4 байта `01 02 01 01`, а индекс маскируется
-`& 0x03` (максимум 3). Значит:
+The table at `0xF83C60` is exactly 4 bytes `01 02 01 01`, and the index is masked
+`& 0x03` (max 3). That means:
 
-| Индекс | Атрибут | Что рисуется |
+| Index | Attribute | What is drawn |
 |---|---|---|
-| 0 | 1 | рамка сплошная |
-| 1 | 2 | рамка **мигающая** |
-| 2 | 1 | рамка сплошная |
-| 3 | 1 | рамка сплошная |
+| 0 | 1 | solid box |
+| 1 | 2 | **blinking** box |
+| 2 | 1 | solid box |
+| 3 | 1 | solid box |
 
-**Значения 0 в таблице нет.** Раз `attr==1` и `attr==2` оба ведут в блок
-отрисовки рамки (`FE62DD`/`FE62E2`), то при работе этой ветки рамка
-рисуется ВСЕГДА, независимо от коробки. Наблюдения владельцев полностью
-согласуются.
+**There is no 0 in the table.** Since both `attr==1` and `attr==2` lead into the
+box-drawing block (`FE62DD`/`FE62E2`), once this branch runs the box is
+drawn ALWAYS, regardless of transmission. The owners' observations are completely
+consistent with this.
 
-**Что на самом деле делает двухбитное поле CAN:** выбирает не «рамка или
-нет», а **сплошная против мигающей**. Мигание — только при индексе 1
-(таймер на `FE6257`, период 50 тиков, фаза в `[0x2CDE]`).
+**What the 2-bit CAN field actually does:** it selects not "box or
+no box", but **solid vs. blinking**. Blinking happens only at index 1
+(timer at `FE6257`, 50-tick period, phase in `[0x2CDE]`).
 
-Итог: различие box/no-box определяется **исключительно вариантом прошивки**
-(DKOML2 против HKOML2), а не тем, какая коробка стоит в машине. Все три
-семейных разделения 4/4 против 0/9 говорят именно об этом.
+Bottom line: the box/no-box difference is determined **exclusively by the firmware variant**
+(DKOML2 vs. HKOML2), not by which transmission is installed in the car. All three
+4/4 vs. 0/9 family splits say exactly that.
 
-### Единственный путь «без рамки» внутри самой DKOML2
+### The only "no box" path inside DKOML2 itself
 
-Геттер `0xFAFEB3` возвращает 0 (рамки не будет), если
-`([0x09FB] >> 6) != 2` **И** `DIR[0x71] < 4` (`0xFC8D66` — это просто
-`MOV A, DIR[0x71]; RETP`). При 6-ступенчатой коробке второе условие не
-выполняется, поэтому рамка и появляется. Это более интересный рычаг, чем
-поле CAN, — и его стоит копать для конечной цели проекта.
+Getter `0xFAFEB3` returns 0 (no box) if
+`([0x09FB] >> 6) != 2` **AND** `DIR[0x71] < 4` (`0xFC8D66` is simply
+`MOV A, DIR[0x71]; RETP`). On a 6-speed transmission the second condition does not
+hold, which is why the box appears. This is a more interesting lever than the
+CAN field — and worth digging into for the project's end goal.
 
-### Нужен ли лог с машины
+### Is a log from the car needed?
 
-Для объяснения квадратика — **нет**, вопрос закрыт кодом. Лог ответил бы
-только на узкий вопрос: принимает ли поле `0x1D2` байт 1 биты 0-1 значение
-1 на конкретной машине (тогда рамка должна мигать).
+To explain the box — **no**, the question is closed by code. A log would answer
+only a narrow question: whether `0x1D2` byte 1 bits 0-1 ever takes the value
+1 on a specific car (in which case the box should blink).
 
-**Более дешёвая проверка модели, без оборудования:** видел ли владелец
-когда-нибудь, чтобы квадратик мигал? Если нет — поле на его машине никогда
-не равно 1. Это бесплатно фальсифицирует или подтверждает разбор.
+**Cheaper test of the model, no hardware needed:** has the owner
+ever seen the box blink? If not, the field on his car is never
+equal to 1. That falsifies or confirms the analysis for free.
 
 
-## Разбор 0x09FB и DIR[0x71] (2026-08-04)
+## Analysis of 0x09FB and DIR[0x71] (2026-08-04)
 
-Мигания владелец не наблюдал никогда → поле `0x1D2` байт1 биты0-1 на его
-машине никогда не равно 1. Согласуется с таблицей: индексы 0/2/3 дают
-сплошную рамку.
+The owner has never observed blinking → `0x1D2` byte 1 bits 0-1 on his
+car is never equal to 1. Consistent with the table: indices 0/2/3 produce a
+solid box.
 
-### 0x09FB — центральный конфигурационный байт
+### 0x09FB — central configuration byte
 
-**133 чтения и НОЛЬ записей** во всём кодовом регионе (у соседних адресов
-`0x09E2`, `0x09F2`, `0x09F4`, `0x09F8` нормальные пары чтение/запись — то
-есть это не артефакт поиска). Значит байт заполняется при инициализации
-блочным копированием, а не обычной записью.
+**133 reads and ZERO writes** across the entire code region (neighboring addresses
+`0x09E2`, `0x09F2`, `0x09F4`, `0x09F8` have normal read/write pairs — so
+this is not a search artifact). That means the byte is populated at initialization
+by a block copy rather than a regular write.
 
-Используется по всей прошивке:
-- **бит 3** — гейт примерно тридцати поведений (`BBS/BBC [0x09FB]:3`),
-  включая обработку байта B5 в распаковщике `0x1D2`
-- **биты 4 и 5** — проверяются отдельно (`MOVB A,[0x09FB]:4/:5`)
-- **биты 6-7** — двухбитное значение, сравнивается с 2 в геттере рамки
+Used throughout the firmware:
+- **bit 3** — gate for roughly thirty behaviors (`BBS/BBC [0x09FB]:3`),
+  including handling byte B5 in the `0x1D2` unpacker
+- **bits 4 and 5** — tested individually (`MOVB A,[0x09FB]:4/:5`)
+- **bits 6-7** — 2-bit value, compared against 2 in the box getter
 
-### DIR[0x71] = адрес 0x0171
+### DIR[0x71] = address 0x0171
 
-`DIR` — прямая страница, эффективный адрес `DPR:adir`. Инструкция
-`MOV DPR,A` (`6F 14`) в кодовом регионе **отсутствует** (95 совпадений
-байтовой пары нашлись только в области данных `0xF88xxx` — случайные).
-Значит DPR остаётся сброшенным значением `0x01`, и `DIR[0x71]` = `0x0171`.
+`DIR` is the direct page, effective address `DPR:adir`. The instruction
+`MOV DPR,A` (`6F 14`) is **absent** from the code region (95 matches of the
+byte pair occurred only in the data area `0xF88xxx` — accidental).
+So DPR stays at its reset value `0x01`, and `DIR[0x71]` = `0x0171`.
 
-**7 чтений, ноль записей** — тоже конфигурационное значение. Все семь в
-плотном блоке `0xFC8CAD-0xFC8D66`, где оно используется как **индекс в три
-таблицы указателей на функции**:
+**7 reads, zero writes** — also a configuration value. All seven are in a
+tight block `0xFC8CAD-0xFC8D66`, where it is used as an **index into three
+function pointer tables**:
 
 ```
 FC8CAD: A = DIR[0x71] ; ZEXTW ; A *= 2
-FC8CB4: ADDL A, 0x00F84084      ; база (ещё две: 0xF84078, 0xF8406C)
-FC8CBB: MOVW A,@RL2+0x00        ; загрузить указатель
-FC8CBF: CALL RW4                ; косвенный вызов
+FC8CB4: ADDL A, 0x00F84084      ; base (two others: 0xF84078, 0xF8406C)
+FC8CBB: MOVW A,@RL2+0x00        ; load pointer
+FC8CBF: CALL RW4                ; indirect call
 ```
 
-Таблицы идут с шагом 12 байт → по 6 записей → **диапазон DIR[0x71] = 0..5**.
-Функция границы `0xFC882C` подставляет 6 по умолчанию (`MOVN A,#6`), что
-согласуется. `0xFC8D66` — тривиальный аксессор `MOV A, DIR[0x71]; RETP`.
+The tables have a stride of 12 bytes → 6 entries each → **range of DIR[0x71] = 0..5**.
+The bounds function `0xFC882C` substitutes 6 as the default (`MOVN A,#6`), which
+is consistent. `0xFC8D66` is a trivial accessor `MOV A, DIR[0x71]; RETP`.
 
-### ⚠️ Направление сравнения: спека сообщества ненадёжна
+### ⚠️ Comparison direction: community spec is unreliable
 
-Для `CMPW A` (опкод 0x2B) `F2MC.slaspec` сам себе противоречит: флаги V и C
-считаются от `AL - AH`, а Z/N — от `AH - AL`. Это ровно тот случай, про
-который сам модуль пишет, что pcode неполон.
+For `CMPW A` (opcode 0x2B), `F2MC.slaspec` contradicts itself: flags V and C
+are computed from `AL - AH`, while Z/N are computed from `AH - AL`. This is the exact case where
+the module itself notes that its pcode is incomplete.
 
-**Разрешено эмпирически**, по коду с однозначной семантикой (`0xFE627D`):
-`RW0` там равен 1 или 2 (число символов), а ветки дают ширину `0x1C`=28 и
-`0x25`=37. Два символа обязаны получать более широкую рамку. Значит `BLE`
-срабатывает при `RW0=1` — то есть шаблон `MOVN A,#k; CMPW A; Bcc` читается
-как **«загруженное_значение cc k»**, а не наоборот.
+**Resolved empirically**, using code with unambiguous semantics (`0xFE627D`):
+`RW0` there is 1 or 2 (number of characters), and the branches yield widths `0x1C`=28 and
+`0x25`=37. Two characters must get the wider box. So `BLE`
+triggers when `RW0=1` — meaning the pattern `MOVN A,#k; CMPW A; Bcc` reads
+as **"loaded_value cc k"**, not the other way around.
 
-### Итоговое условие рамки
+### Final box condition
 
 ```
-attr = 0 (рамки НЕТ)  <=>  ([0x09FB] >> 6) != 2  И  DIR[0x71] < 4
-иначе                      attr = таблица[индекс] = 1 или 2 -> рамка есть
+attr = 0 (NO box)  <=>  ([0x09FB] >> 6) != 2  AND  DIR[0x71] < 4
+else                    attr = table[index] = 1 or 2 -> box is drawn
 ```
 
-При шестиступенчатой коробке `DIR[0x71]` (диапазон 0..5) не меньше 4,
-поэтому рамка рисуется — **это согласуется и с ZF 6HP владельца, и с
-сообщениями про GM 6L45**. Модель предсказывает наблюдаемое.
+On a 6-speed transmission, `DIR[0x71]` (range 0..5) is not less than 4,
+so the box is drawn — **this is consistent with both the owner's ZF 6HP and the
+reports about GM 6L45**. The model predicts what is observed.
 
-### Практический вывод
+### Practical conclusion
 
-Внутри самой DKOML2 путь «без рамки» существует, но управляется **двумя
-конфигурационными значениями, а не кодом и не полем CAN**. Ни одно из них
-код не пишет — оба заливаются при инициализации.
+Inside DKOML2 itself, a "no box" path exists, but it is controlled by **two
+configuration values, not by code and not by the CAN field**. Neither one is
+written by code — both are loaded during initialization.
 
-Важная оговорка: то, что они не пишутся в кодовом регионе, **не доказывает**,
-что источник — именно кодирование (FSW/PSW). Это может быть EEPROM,
-блочное копирование через указатели или код инициализации вне
-просканированного диапазона. Проверять отдельно.
+Important caveat: the fact that they are not written in the code region **does not prove**
+that the source is coding (FSW/PSW). It could be EEPROM,
+a block copy through pointers, or initialization code outside the
+scanned range. Needs separate verification.
 
-Косвенное соображение: побайтово идентичные блоки кодирования у обеих
-приборок означают, что эти значения в них одинаковы, то есть они **не
-являются причиной** различия box/no-box (причина — наличие таблицы
-атрибутов). Но потенциальным рычагом для управления рамкой они остаются.
-
-
-## Поиск кода инициализации 0x09FB / 0x0171 — упёрся в стену (2026-08-04)
-
-Что проверено и с каким результатом:
-
-1. **Прямых записей нет нигде во всём образе** — ни `MOV [0x09FB],A` (0x53),
-   ни `MOVW` (0x5B), включая низкий банк. Не только в кодовом регионе.
-2. **DPR не переустанавливается** — `MOV DPR,A` (`6F 14`) в кодовом регионе
-   отсутствует; 95 совпадений байтовой пары нашлись только в области данных
-   `0xF88xxx` и являются случайными. Значит `DIR[0x71]` = `0x0171`.
-3. **Записей в DIR[0x71] нет** ни одной выровненной (7 обращений, все чтения).
-   Два кандидата в низком банке (`0x000D17`, `0x001677`) не проверены на
-   выравнивание — низкий банк как код пока не разобран.
-4. **Immediate-загрузки адресов рядом** (`0x09F0`, `0x09D6`, `0x09F5`...)
-   ведут не в инициализацию, а в **диагностический слой**: рядом `MOVSI`
-   (блочная пересылка) с буферами и идентификатором `0xE7`, плюс
-   `CLRB [0x09F1]:1`. То есть блок `0x09Dx-0x09Fx` обслуживается диагностикой,
-   и `0x09FB` лежит внутри него.
-
-**Вывод:** оба значения пишутся блочным копированием, адрес назначения
-которого вычисляется в рантайме (типично для применения кодирования по
-таблице элементов). Статически это не выцепить без разбора либо низкого
-банка как кода, либо диагностического обработчика записи кодирования.
-
-### Что реально помогло бы (запрошено у владельца)
-
-- **NETTODAT FSW/PSW с обеих приборок** — сырые байты блока кодирования.
-- **SPDATEN для KOMBI** — описания FSW/PSW: имена параметров и их
-  раскладка по байтам/битам.
-
-Конкретный вопрос к этим данным: есть ли параметр кодирования,
-занимающий **2 бита** и равный **2** (кандидат на `[0x09FB]` биты 6-7), и
-параметр — **малый индекс 0..5** (кандидат на `0x0171`). Плюс проверить,
-не относятся ли они к уже известным именам вида `GETRIEBE_ART` /
-числа передач.
-
-Важно: побайтово идентичные NETTODAT у обеих приборок означают, что эти
-значения одинаковы в DKOML2 и HKOML2 — то есть они **не причина** различия
-box/no-box. Но они остаются потенциальным рычагом, чтобы рамкой управлять.
+Indirect consideration: byte-for-byte identical coding blocks on both
+clusters mean these values are the same in them, so they are **not
+the cause** of the box/no-box difference (the cause is the presence of the
+attribute table). Still, they remain a potential lever for controlling the box.
 
 
-## ★ Разбор NETTODAT + SPDATEN (2026-08-04)
+## Search for initialization code of 0x09FB / 0x0171 — hit a wall (2026-08-04)
 
-### Прежний вывод «блоки кодирования побайтово идентичны» — ОПРОВЕРГНУТ
+What was checked and with what result:
 
-Владелец предоставил трассы и справедливо усомнился в чужой проверке.
-Файлы: `high box.trc` = DKOML2 (чип 1051, плата `PL2-DKG E89`),
-`high no box.TRC` = HKOML2 (чип 1121, плата `E9XHIGH`). Оба кластера
-«high» — это уровень оснащения (расширенная против базовой low), а не
-название прошивки; противоречия с прежними выводами нет.
+1. **No direct writes anywhere in the entire image** — neither `MOV [0x09FB],A` (0x53)
+   nor `MOVW` (0x5B), including the low bank. Not just in the code region.
+2. **DPR is never reassigned** — `MOV DPR,A` (`6F 14`) is absent from the code region;
+   95 matches of the byte pair occurred only in the data area
+   `0xF88xxx` and are accidental. So `DIR[0x71]` = `0x0171`.
+3. **No writes to DIR[0x71]** — not a single aligned one (7 references, all reads).
+   Two candidates in the low bank (`0x000D17`, `0x001677`) have not been checked for
+   alignment — the low bank has not yet been analyzed as code.
+4. **Immediate loads of nearby addresses** (`0x09F0`, `0x09D6`, `0x09F5`...)
+   lead not into initialization, but into the **diagnostic layer**: nearby is `MOVSI`
+   (block transfer) with buffers and identifier `0xE7`, plus
+   `CLRB [0x09F1]:1`. So the `0x09Dx-0x09Fx` block is serviced by diagnostics,
+   and `0x09FB` sits inside it.
 
-**297 байт в каждом, различаются 31.** Идентичности нет.
+**Conclusion:** both values are written by a block copy whose destination address
+is computed at runtime (typical when applying coding via an
+element table). This cannot be pinned down statically without analyzing either the low
+bank as code or the diagnostic coding-write handler.
 
-### Байт 0 каждого блока — контрольная сумма (XOR)
+### What would actually help (requested from the owner)
 
-Проверено: `byte0 == XOR(остальных байт)` в **15 блоках из 16**
-(исключение — `003B0200`). Независимое подтверждение: в таблице имён
-SPDATEN есть параметр `CSUM_ST_ANZEIGE_1` (0x0098) — «контрольная сумма
-Steuerung_Anzeige_1».
+- **NETTODAT FSW/PSW from both clusters** — raw bytes of the coding block.
+- **SPDATEN for KOMBI** — FSW/PSW descriptions: parameter names and their
+  byte/bit layout.
 
-Значит 9 из 31 различия — следствие, а не причина. **Реальных различий 22.**
+Specific question for that data: is there a coding parameter that
+occupies **2 bits** and equals **2** (candidate for `[0x09FB]` bits 6-7), and a
+parameter that is a **small index 0..5** (candidate for `0x0171`). Also check
+whether they map to already known names like `GETRIEBE_ART` /
+number of gears.
 
-### Имена блоков получены из KMBI_PL2.C09
+Important: byte-for-byte identical NETTODAT on both clusters means these
+values are the same in DKOML2 and HKOML2 — so they are **not the cause** of the
+box/no-box difference. Still, they remain a potential lever for controlling the box.
 
-Файл `SP-Daten 69.0/E89/daten/KMBI_PL2.C0[5-9]` — описание кодирования для
-KOMBI семейства PL2. Блоки извлекаются по сигнатуре
-`30 00 00 00 00 00 00 <длина> 00 <имя>\0`.
+## ★ NETTODAT + SPDATEN Analysis (2026-08-04)
 
-**Проверка отображения:** порядок и размеры блоков в файле точно совпали с
-блоками в трассе для всех 11 присутствующих блоков (18, 64, 9, 2, 12, 19,
-30, 6, 20, 32, 11 байт). Совпадение по двум независимым признакам.
+### Previous conclusion "coding blocks are byte-for-byte identical" — REFUTED
 
-| Адрес | Размер | Имя блока |
+The owner provided traces and rightly doubted the third-party check.
+Files: `high box.trc` = DKOML2 (chip 1051, board `PL2-DKG E89`),
+`high no box.TRC` = HKOML2 (chip 1121, board `E9XHIGH`). Both clusters are
+"high" — that refers to trim/equipment level (extended vs. base low), not
+firmware name; there is no contradiction with the earlier findings.
+
+**297 bytes in each, 31 differ.** They are not identical.
+
+### Byte 0 of each block is a checksum (XOR)
+
+Verified: `byte0 == XOR(remaining bytes)` in **15 out of 16 blocks**
+(the exception is `003B0200`). Independent confirmation: the SPDATEN name
+table contains the parameter `CSUM_ST_ANZEIGE_1` (0x0098) — "checksum of
+Steuerung_Anzeige_1".
+
+So 9 of the 31 differences are a consequence, not a cause. **There are 22 real differences.**
+
+### Block names retrieved from KMBI_PL2.C09
+
+The file `SP-Daten 69.0/E89/daten/KMBI_PL2.C0[5-9]` is the coding description for
+the PL2 family KOMBI. Blocks are extracted by the signature
+`30 00 00 00 00 00 00 <length> 00 <name>\0`.
+
+**Mapping verification:** the order and sizes of blocks in the file matched the
+blocks in the trace exactly for all 11 blocks present (18, 64, 9, 2, 12, 19,
+30, 6, 20, 32, 11 bytes). Matches on two independent criteria.
+
+| Address | Size | Block name |
 |---|---|---|
 | `00300000` | 18 | Steuerung_Anzeige_1 |
 | `00300100` | 64 | Check-Control |
@@ -991,78 +989,78 @@ KOMBI семейства PL2. Блоки извлекаются по сигна�
 | `00300800` | 20 | Aussentemperatur |
 | `00300900` | 32 | CBS_01 |
 | `00305000` | 11 | Ausstattung_PL2 |
-| `00310600`, `003B0200`, `003C03/04/0F` | | нет в C09 (другой SG/индекс) |
+| `00310600`, `003B0200`, `003C03/04/0F` | | not in C09 (different SG/index) |
 
-### 22 реальных различия
+### 22 real differences
 
-| Блок | Байт | box | nobox | Оценка |
+| Block | Byte | box | nobox | Assessment |
 |---|---|---|---|---|
-| **Steuerung_Anzeige_1** | **14** | **00** | **02** | **главный кандидат** |
-| Check-Control | 61 | 7F | 7E | 1 бит |
-| CHECKCONTROL_ALIVE | 1,3,4 | | | история/счётчики |
+| **Steuerung_Anzeige_1** | **14** | **00** | **02** | **top candidate** |
+| Check-Control | 61 | 7F | 7E | 1 bit |
+| CHECKCONTROL_ALIVE | 1,3,4 | | | history/counters |
 | ACC | 5 | F6 | FA | |
-| Aussentemperatur | 18 | 36 | 18 | калибровка |
-| CBS_01 | 3,16,23 | | | сервисные интервалы |
-| **Ausstattung_PL2** | **5,9,10** | | | **кандидат (оснащение)** |
-| `003B0200` | 0,2,5,7 | | | блок неизвестен |
-| `003C0300` | 1,2,3 | | | блок неизвестен |
-| `003C0400` | 2,3 | | | блок неизвестен |
+| Aussentemperatur | 18 | 36 | 18 | calibration |
+| CBS_01 | 3,16,23 | | | service intervals |
+| **Ausstattung_PL2** | **5,9,10** | | | **candidate (equipment)** |
+| `003B0200` | 0,2,5,7 | | | unknown block |
+| `003C0300` | 1,2,3 | | | unknown block |
+| `003C0400` | 2,3 | | | unknown block |
 
-Бóльшая часть различий — ожидаемая для двух подержанных приборок с разных
-машин: пробег, сервисные счётчики, калибровки. Выделяются два блока:
-**`Steuerung_Anzeige_1`** («управление отображением», байт 14 отличается
-ровно одним битом: `00` у приборки с рамкой против `02` без) и
-**`Ausstattung_PL2`** («оснащение PL2»).
+Most of the differences are expected for two used clusters from different
+cars: mileage, service counters, calibrations. Two blocks stand out:
+**`Steuerung_Anzeige_1`** ("display control", byte 14 differs by
+exactly one bit: `00` on the cluster with the box vs. `02` without) and
+**`Ausstattung_PL2`** ("PL2 equipment").
 
-### ❌ Чего сделать НЕ удалось
+### ❌ What could NOT be done
 
-Побитовые имена параметров (`PARZUWEISUNG_FSW`) не извлечены. Формат BMW
-DATEN до конца не разобран: попытка декодировать записи по сигнатуре
-`30 00 00 00` дала явные ложные срабатывания (в каждой записи выпадало
-`HEIMLEUCHTEN_NSW` — на деле это перечитывание заголовков блоков, а не
-записей назначения параметров). Догадки в заметки не вносятся.
+Bit-level parameter names (`PARZUWEISUNG_FSW`) were not extracted. The BMW
+DATEN format was not fully reverse-engineered: an attempt to decode records by the
+signature `30 00 00 00` produced obvious false positives (every record yielded
+`HEIMLEUCHTEN_NSW` — in reality it was re-reading block headers rather than
+parameter assignment records). No guesses are entered into the notes.
 
-Таблица имён при этом разобрана успешно: `SWTFSW03.dat`, 8066 пар
-KEYID→имя, правило — **KEYID это 2 байта LE непосредственно перед строкой
-имени** (проверено: `A_MAX`=0x0C7C и `A_MIN`=0x0C7D идут подряд,
-`A_MAX_DSC`=0x1138 / `A_MIN_DSC`=0x1139 тоже).
+The name table, however, was parsed successfully: `SWTFSW03.dat`, 8066
+KEYID→name pairs; the rule is **KEYID is the 2 LE bytes immediately preceding the name
+string** (verified: `A_MAX`=0x0C7C and `A_MIN`=0x0C7D are consecutive,
+and `A_MAX_DSC`=0x1138 / `A_MIN_DSC`=0x1139 as well).
 
-**Практичный обход:** у владельца на носителе есть `ncsdummy.zip` и ярлык
-NCS Dummy — этот инструмент читает C0x/SWT штатно и покажет побитовые имена
-без реверса формата. Это дешевле, чем дописывать парсер.
+**Practical workaround:** the owner has `ncsdummy.zip` and an NCS Dummy shortcut on
+their drive — this tool reads C0x/SWT natively and will show the bit-level names
+without reverse-engineering the format. That is cheaper than finishing a parser.
 
-### Решающий эксперимент (обратимый)
+### Decisive experiment (reversible)
 
-На **своей** приборке DKOML2 изменить `Steuerung_Anzeige_1` байт 14 с `00`
-на `02` (NCS Expert пересчитает XOR-контрольную сумму сам) и посмотреть,
-исчезнет ли рамка.
+On **your own** DKOML2 cluster, change `Steuerung_Anzeige_1` byte 14 from `00`
+to `02` (NCS Expert will recalculate the XOR checksum automatically) and check whether
+the box disappears.
 
-Это согласуется с разбором прошивки: там найден путь «без рамки», гейтованный
-конфигурационными значениями (`([0x09FB]>>6) != 2` И `DIR[0x71] < 4`), то
-есть кодирование в принципе способно выключить рамку на DKOML2.
+This is consistent with the firmware analysis: a "no box" path was found there, gated by
+configuration values (`([0x09FB]>>6) != 2` AND `DIR[0x71] < 4`), meaning
+coding is in principle capable of turning off the box on DKOML2.
 
-**Обратное — включить рамку на HKOML2 кодированием — по-прежнему не должно
-работать**: у всех 9 вариантов HKOML2 отсутствует сама таблица атрибутов
-`01 02 01 01`, то есть кода отрисовки рамки там нет. Если эксперимент
-покажет обратное, неверен разбор прошивки, и это надо будет пересматривать.
+**The reverse — enabling the box on HKOML2 via coding — still should not
+work**: all 9 HKOML2 variants lack the `01 02 01 01` attribute table itself,
+so the box-drawing code isn't there. If the experiment
+shows otherwise, the firmware analysis is wrong and will need to be revisited.
 
 
-## ★★ ЗАМКНУТО ЧЕРЕЗ SPDATEN: [0x09FB] бит 6-7 = GETRIEBE_ART (2026-08-04)
+## ★★ CLOSED VIA SPDATEN: [0x09FB] bits 6-7 = GETRIEBE_ART (2026-08-04)
 
-### Как удалось (после провала собственного реверса формата)
+### How it succeeded (after my own format reverse-engineering failed)
 
-Формат BMW DATEN я реверсить не смог. Решил готовый парсер из
-`~/Work/Develop/BMW/BimmerDaten` (`daten_parser.py`). Ключ,
-который я не нашёл сам: записи параметров помечены **`0x12 0x00` в позиции
-+2**, группы — `0x06 0x00`, а `wortadr` это смещение байта в блоке.
+I could not reverse-engineer the BMW DATEN format myself. I used the ready-made parser from
+`~/Work/Develop/BMW/BimmerDaten` (`daten_parser.py`). The key
+I hadn't found myself: parameter records are tagged **`0x12 0x00` at offset
++2**, groups are `0x06 0x00`, and `wortadr` is the byte offset within the block.
 
-Важно: реальный индекс кодирования приборки владельца — **C08**
-(NCS Expert показывает `KMBI_PL2.C08 / A_PL2KMB.IPO / KOMB87.PRG`),
-а не C09, который я разбирал сначала.
+Important: the actual coding index of the owner's cluster is **C08**
+(NCS Expert shows `KMBI_PL2.C08 / A_PL2KMB.IPO / KOMB87.PRG`),
+not C09, which I analyzed first.
 
-### Все 22 реальных различия названы — и НИ ОДНО не про передачу
+### All 22 real differences named — and NONE are about the gear
 
-| Блок | Байт | Параметр | box | nobox |
+| Block | Byte | Parameter | box | nobox |
 |---|---|---|---|---|
 | Steuerung_Anzeige_1 | 14 | **DSC_VARIANTE** | wert_01 | 0x02 |
 | Check-Control | 61 | KL_PREDRIVE_AUSWAHL_1 | wert_03 | wert_01 |
@@ -1074,232 +1072,232 @@ NCS Dummy — этот инструмент читает C0x/SWT штатно и
 | Ausstattung_PL2 | 9 | DZM_UMRECHNUNG | wert_02 | wert_03 |
 | Ausstattung_PL2 | 10 | FLA_VERBAUT | aktiv | nicht_aktiv |
 
-DSC, круиз, датчик температуры, сервисные интервалы, автосвет, пересчёт
-тахометра, ассистент дальнего света. **Ничего про индикатор передачи.**
+DSC, cruise control, temperature sensor, service intervals, auto headlights, tachometer
+scaling, high-beam assistant. **Nothing about the gear indicator.**
 
-### Все параметры про коробку — ИДЕНТИЧНЫ
+### All gearbox-related parameters are IDENTICAL
 
-| Параметр | Группа | Байт | Маска | box | nobox |
+| Parameter | Group | Byte | Mask | box | nobox |
 |---|---|---|---|---|---|
 | SPORT_ANZEIGE | Steuerung_Anzeige_1 | 5 | 02 | 0x02 | 0x02 |
 | MOTORSPORT | Ausstattung_1 | 1 | 08 | 0x08 | 0x08 |
 | **GETRIEBE_ART** | **Ausstattung_1** | **1** | **C0** | **0x40** | **0x40** |
 | SPA_IST_GANG_ENABLE | CHECKCONTROL_ALIVE | 8 | 20 | wert_01 | wert_01 |
 
-Исходная посылка проекта («дело не в кодировании») **подтверждена** — но
-теперь корректно, поимённо, а не через ошибочное «блоки побайтово идентичны».
+The project's original premise ("it's not in the coding") is **confirmed** — now
+properly, by name, rather than via the erroneous "blocks are byte-for-byte identical".
 
-### Главное: найдено, что такое [0x09FB] биты 6-7
+### Key finding: identified what [0x09FB] bits 6-7 are
 
-`GETRIEBE_ART` имеет маску **`0xC0` — это биты 6-7**, а прошивка делает
-`[0x09FB] >> 6` и сравнивает **с 2**. Значения параметра по SPDATEN:
+`GETRIEBE_ART` has mask **`0xC0` — that is bits 6-7**, and the firmware does
+`[0x09FB] >> 6` and compares **against 2**. Parameter values per SPDATEN:
 
-| Значение | Смысл |
+| Value | Meaning |
 |---|---|
-| 0 | handschalter (механика) |
+| 0 | handschalter (manual) |
 | 1 | automatik |
 | **2** | **ssg** (Sequentielles Schaltgetriebe) |
 
-Проверка в геттере `0xFAFEB3` буквально означает **«тип коробки == ssg»**.
-Обе приборки закодированы `automatik` (байт `0x4C`, биты 6-7 = 01 = 1),
-поэтому код уходит на вторую ветку — проверку `DIR[0x71] < 4`.
+The check in getter `0xFAFEB3` literally means **"gearbox type == ssg"**.
+Both clusters are coded `automatik` (byte `0x4C`, bits 6-7 = 01 = 1),
+so execution takes the second branch — checking `DIR[0x71] < 4`.
 
-Это **независимое подтверждение разбора прошивки из совершенно другого
-источника**: двухбитное поле по битам 6-7, сравниваемое с 2, найдено сначала
-в машинном коде, а затем — с тем же положением и той же семантикой — в
-официальных описаниях кодирования BMW.
+This is **independent confirmation of the firmware analysis from a completely different
+source**: a 2-bit field at bits 6-7 compared against 2 was found first
+in machine code, and then — with the exact same position and semantics — in
+official BMW coding descriptions.
 
-### ❌ Ранее предложенный эксперимент ОТМЕНЯЕТСЯ
+### ❌ Previously proposed experiment is CANCELLED
 
-Я предлагал поменять `Steuerung_Anzeige_1` байт 14 с `00` на `02`, считая его
-кандидатом на управление рамкой. **Это была ошибка**: побитовый разбор
-показал, что там `DSC_VARIANTE` — вариант DSC, к индикатору передачи
-отношения не имеет. Эксперимент бесполезен, проводить не нужно.
+I proposed changing `Steuerung_Anzeige_1` byte 14 from `00` to `02`, thinking it was
+a candidate for controlling the box. **That was a mistake**: bit-level analysis
+showed it is `DSC_VARIANTE` — the DSC variant, unrelated to the gear
+indicator. The experiment is pointless and should not be run.
 
-### Итоговая, полностью замкнутая картина
+### Final, completely closed picture
 
 ```
-Кодирование GETRIEBE_ART (Ausstattung_1 байт1 биты6-7) = automatik(1) у ОБЕИХ
-   -> прошивка: ([0x09FB]>>6) != 2 (не ssg)
-   -> проверяется DIR[0x71]; при 6-ступенчатой >= 4, значит НЕ возвращаем 0
-   -> attr = таблица[индекс из CAN 0x1D2 байт1 биты0-1]
-        DKOML2: таблица 01 02 01 01 существует  -> attr = 1 или 2 -> РАМКА
-        HKOML2: таблицы нет вовсе (0 из 9)      -> кода рамки нет -> БЕЗ РАМКИ
+Coding GETRIEBE_ART (Ausstattung_1 byte1 bits6-7) = automatik(1) on BOTH
+   -> firmware: ([0x09FB]>>6) != 2 (not ssg)
+   -> checks DIR[0x71]; for 6-speed >= 4, so does NOT return 0
+   -> attr = table[index from CAN 0x1D2 byte1 bits0-1]
+        DKOML2: table 01 02 01 01 exists        -> attr = 1 or 2 -> BOX
+        HKOML2: table does not exist (0 of 9)   -> no box code   -> NO BOX
 ```
 
-Различие box/no-box определяется **исключительно вариантом прошивки**.
-Кодирование его не задаёт и задать не может.
+The box/no-box difference is determined **exclusively by the firmware variant**.
+Coding does not set it and cannot set it.
 
 
-## Поиск писателя DIR[0x71] и 0x09FB (2026-08-04): частичный успех
+## Search for the writer of DIR[0x71] and 0x09FB (2026-08-04): partial success
 
-### ✅ Найдена стартовая процедура и main()
+### ✅ Found startup routine and main()
 
 `0xF9BC00-0xF9BC1F`:
 
 ```
 F9BC0F: MOV A, 0x00 ; 6F 10   = MOV DTB, A    -> DTB = 0x00
 F9BC13: MOV A, 0x01 ; 6F 14   = MOV DPR, A    -> DPR = 0x01
-F9BC17: BBS IO[0xA1]:6, сам   ; ожидание аппаратного флага
+F9BC17: BBS IO[0xA1]:6, self  ; wait for hardware flag
 F9BC1B: CALLP [0xFECFEB]      ; main()
-F9BC1F: BRA сам               ; возврата быть не должно
+F9BC1F: BRA self              ; should never return
 ```
 
-**Поправка к прежнему утверждению:** я писал, что `MOV DPR,A` в коде
-отсутствует. Это неверно — она есть по адресу `0xF9BC15`, просто чуть ниже
-границы `0xF9C000`, которой я ограничивал поиск. Вывод `DIR[0x71] = 0x0171`
-подтверждён, но теперь по прямому присваиванию, а не по значению сброса.
+**Correction to earlier statement:** I wrote that `MOV DPR,A` was absent from the
+code. That is wrong — it is right there at `0xF9BC15`, just slightly below
+the `0xF9C000` boundary I had restricted the search to. The conclusion `DIR[0x71] = 0x0171`
+is confirmed, now by direct assignment rather than reset value.
 
-`main()` = `0xFECFEB`: инициализация портов (запись 0xED по таблице
-указателей `0x9F68..0x9F7C`, настройка `IO[0xB0/B1/B6]`), затем единственный
-вызов `0xFEC7CA`.
+`main()` = `0xFECFEB`: port initialization (writes 0xED via the pointer table
+`0x9F68..0x9F7C`, configures `IO[0xB0/B1/B6]`), then a single
+call to `0xFEC7CA`.
 
-### ✅ RAM 0x09FB ИДЕНТИФИЦИРОВАН: это Ausstattung_1 байт 1
+### ✅ RAM 0x09FB IDENTIFIED: it is Ausstattung_1 byte 1
 
-Доказано не поиском писателя, а **соответствием содержимого**. Разбор
-`KMBI_PL2.C08` даёт раскладку байта 1 блока `Ausstattung_1`:
+Proven not by finding the writer, but by **content matching**. Parsing
+`KMBI_PL2.C08` gives the layout of byte 1 of the `Ausstattung_1` block:
 
-| Биты | Параметр | Как обращается прошивка |
+| Bits | Parameter | How firmware accesses it |
 |---|---|---|
 | 0-1 | ACC_AUSSTATTUNG | — |
 | 2 | KUEHL_MTL_AKTIV | — |
-| **3** | **MOTORSPORT** | `BBS/BBC [0x09FB]:3` — около 30 мест |
+| **3** | **MOTORSPORT** | `BBS/BBC [0x09FB]:3` — about 30 sites |
 | **4** | **SCHALT_PKT_BC** | `MOVB A,[0x09FB]:4` (0xFAD7F3, 0xFE9754) |
 | **5** | **SCHALT_PKT_DAUERHAFT** | `MOVB A,[0x09FB]:5` (0xFAD7E6, 0xFE9761) |
-| **6-7** | **GETRIEBE_ART** | `[0x09FB] >> 6`, сравнение с 2 |
+| **6-7** | **GETRIEBE_ART** | `[0x09FB] >> 6`, compare with 2 |
 
-**Каждая** битовая позиция, к которой обращается прошивка, соответствует
-определённому параметру кодирования. Совпадение по 4 независимым позициям
-исключает случайность. `RAM[0x09FB]` — копия `Ausstattung_1` байт 1.
+**Every** bit position accessed by the firmware corresponds to
+a specific coding parameter. Agreement across 4 independent positions
+rules out coincidence. `RAM[0x09FB]` is a copy of `Ausstattung_1` byte 1.
 
-Заодно проясняется, почему бит 3 гейтит десятки поведений: это MOTORSPORT
-(M-пакет), логично влияющий на множество элементов отображения.
+This also explains why bit 3 gates dozens of behaviors: it is MOTORSPORT
+(M-package), which logically affects many display elements.
 
-### ❌ Писатель НЕ найден; происхождение DIR[0x71] НЕ установлено
+### ❌ Writer NOT found; origin of DIR[0x71] NOT established
 
-Что проверено безрезультатно:
-1. Выровненных записей в `0x09FB` и `0x0171` нет **нигде** — ни addr16-форма,
-   ни dir-форма, ни в верхнем банке, ни в низком.
-2. Дерево вызовов от `main()` обрывается на 16 функциях: диспетчеризация идёт
-   через косвенные вызовы (`CALL VCT4`, `CALL RWn` по таблицам указателей),
-   которые обходчик не разрешает.
-3. Блочные пересылки (`0x6E`): из 116 выровненных только 3 работают рядом с
-   областью `0x09xx`, и все — в диагностическом слое (`0xFABExx-0xFAC0xx`),
-   ни одна не пишет в `0x0171`.
-4. Низкий банк как источник ненадёжен: разобранный по LINK-прологам, он даёт
-   бессвязный код (`MOVW A, IO[0xF0]`, случайные `SUB`/`SWAP`). Единственная
-   «запись» `0x001677: MOV DIR[0x71],0xC3` — почти наверняка данные,
-   разобранные как код (значение 0xC3 вне диапазона 0..5). Согласуется с
-   прежним выводом, что низкий банк — не код.
-5. **`DIR[0x71]` не из кодирования**: в C08 нет ни одного параметра с
-   диапазоном 0..5, похожего на индекс варианта или число передач.
+What was checked without success:
+1. There are no aligned writes to `0x09FB` or `0x0171` **anywhere** — neither addr16-form
+   nor dir-form, neither in the upper bank nor the lower bank.
+2. The call tree from `main()` terminates at 16 functions: dispatch goes
+   through indirect calls (`CALL VCT4`, `CALL RWn` via pointer tables),
+   which the walker does not resolve.
+3. Block transfers (`0x6E`): of 116 aligned ones, only 3 operate near the
+   `0x09xx` region, and all are in the diagnostic layer (`0xFABExx-0xFAC0xx`);
+   none write to `0x0171`.
+4. The low bank is unreliable as a source: disassembled by LINK prologues, it yields
+   incoherent code (`MOVW A, IO[0xF0]`, random `SUB`/`SWAP`). The lone
+   "write" `0x001677: MOV DIR[0x71],0xC3` is almost certainly data
+   disassembled as code (value 0xC3 is outside range 0..5). Consistent with the
+   earlier conclusion that the low bank is not code.
+5. **`DIR[0x71]` is not from coding**: C08 contains no parameter with
+   range 0..5 resembling a variant index or gear count.
 
-**Вывод:** `DIR[0x71]` — вычисляемый в рантайме индекс варианта (индексирует
-три таблицы по 6 указателей на функции, то есть выбор «стратегии»
-отображения), а не значение кодирования. Откуда он берётся — открыто.
+**Conclusion:** `DIR[0x71]` is a runtime-computed variant index (it indexes
+three tables of 6 function pointers each, i.e. selecting a display
+"strategy"), not a coding value. Where it comes from remains open.
 
-Наиболее вероятный механизм записи обоих значений: обобщённый цикл
-применения кодирования, идущий по таблице дескрипторов и пишущий по
-вычисляемому адресу. Чтобы его найти, нужно разрешать косвенные вызовы —
-то есть строить полноценный граф вызовов с разбором таблиц указателей.
+The most likely write mechanism for both values: a generic coding-application
+loop iterating over a descriptor table and writing to a
+computed address. Finding it requires resolving indirect calls —
+i.e. building a full call graph with pointer table resolution.
 
 
-## Граф вызовов через таблицы указателей (2026-08-04): механизм найден, писатель — нет
+## Call graph via pointer tables (2026-08-04): mechanism found, writer — not
 
-Написан `tools/f2mc_icalls.py`: находит таблицы указателей по идиоме
-`ADDL A,#база` -> `MOVL RLn,A` -> `MOVW A,@RLn` -> косвенный `CALL/JMP`,
-разворачивает их и добавляет цели как точки входа.
+Wrote `tools/f2mc_icalls.py`: finds pointer tables by the idiom
+`ADDL A,#base` -> `MOVL RLn,A` -> `MOVW A,@RLn` -> indirect `CALL/JMP`,
+expands them, and adds the targets as entry points.
 
-**Результат разворота — отрицательный:** 18 таблиц, 35 новых точек входа,
-но всего **+85 достижимых инструкций**. Косвенные вызовы оказались не тем
-недостающим звеном.
+**Expansion result — negative:** 18 tables, 35 new entry points,
+but only **+85 reachable instructions**. Indirect calls turned out not to be the
+missing link.
 
-### Дополнительно закрытые пробелы
+### Additional gaps closed
 
-- Область **`0xFF0000-0xFFC000`**, которую я раньше ни разу не сканировал
-  (ограничивался `0xFF0000`): 258 функций, 6972 инструкции. Записей в
-  `0x09FB`/`0x0171` там тоже нет.
-- Итого по **всему образу** (178 298 проверенных адресов инструкций):
-  прямых записей в эти два адреса нет ни в одной форме адресации.
+- Region **`0xFF0000-0xFFC000`**, which I had never scanned before
+  (previously stopped at `0xFF0000`): 258 functions, 6972 instructions. No writes to
+  `0x09FB`/`0x0171` there either.
+- Total across the **entire image** (178,298 inspected instruction addresses):
+  there are no direct writes to these two addresses in any addressing mode.
 
-### ✅ Найден настоящий механизм: движок на дескрипторах
+### ✅ Real mechanism found: descriptor-driven engine
 
-Прошивка не пишет конфигурацию прямыми командами — она **табличная**:
+The firmware does not write configuration with direct instructions — it is **table-driven**:
 
 ```
-FABF36: MOVW RW1, 0x09E4        ; RW1 = адрес переменной-указателя
-FABF39: MOVL A, 0x00F8379A      ; 32-битный адрес дескриптора во flash
+FABF36: MOVW RW1, 0x09E4        ; RW1 = pointer variable address
+FABF39: MOVL A, 0x00F8379A      ; 32-bit descriptor address in flash
 FABF3E: MOVL @DTB:RW1, A        ; RAM[0x09E4] = 0xF8379A
 ...
-FABF4D: MOVL A, @DTB:RW1        ; загрузить указатель обратно
+FABF4D: MOVL A, @DTB:RW1        ; load pointer back
 FABF4F: MOVL RL2, A
-FABF51: MOV  A, @RL2+0x0A       ; поле дескриптора +0x0A, маска 0x0F
-FABF62: MOVW A, @RL2+0x04       ; поле +0x04
-FABF67: MOV  A, @A              ; косвенное разыменование
+FABF51: MOV  A, @RL2+0x0A       ; descriptor field +0x0A, mask 0x0F
+FABF62: MOVW A, @RL2+0x04       ; field +0x04
+FABF67: MOV  A, @A              ; indirect dereference
 ```
 
-И найдены **таблицы адресов ОЗУ прямой страницы** по `0xF81D44` и
-`0xF82596`: возрастающая последовательность
+And **direct-page RAM address tables** were found at `0xF81D44` and
+`0xF82596`: an ascending sequence
 `0x016C, 0x016D, —, 0x016F, 0x0170, `**`0x0171`**`, 0x0172 ... 0x0178`.
-То есть `0x0171` — запись в таблице «куда класть значение», а пишется он
-обобщённым циклом по дескрипторам, а не именованной командой. Это
-объясняет, почему ни один поиск по адресу-операнду ничего не давал.
+So `0x0171` is an entry in a "where to store value" table and is written by
+a generic descriptor loop rather than a named instruction. This
+explains why no search by operand address ever turned up anything.
 
-### Поправка: низкий банк — не образ ОЗУ
+### Correction: the low bank is not a RAM image
 
-`main()` делает `MOVW RW0,[0x9F68]` и пишет по полученному указателю. По
-адресу `0x009F68` в образе лежит `FEFE` (заполнитель). Значит таблица
-указателей заполняется в рантайме, а низкий банк `.0pa` — **ни код, ни
-образ ОЗУ**, а заполнитель/служебная область. Ещё одно подтверждение, что
-низкий банк разбирать как код бессмысленно.
+`main()` does `MOVW RW0,[0x9F68]` and writes through the loaded pointer. At
+address `0x009F68` the image contains `FEFE` (fill). So the pointer table
+is populated at runtime, and the `.0pa` low bank is **neither code nor a
+RAM image**, but fill/service space. Yet another confirmation that
+disassembling the low bank as code is pointless.
 
-### Что осталось открытым
+### What remains open
 
-Конкретный цикл, пишущий `0x0171` и `0x09FB`. Он внутри этого движка;
-чтобы его дочитать, нужно разобрать формат дескриптора по `0xF8379A`
-(поля +0x04 и +0x0A уже видны) и таблицы адресов по `0xF81D44`/`0xF82596`.
+The exact loop that writes `0x0171` and `0x09FB`. It lives inside this engine;
+to finish reading it, we need to decode the descriptor format at `0xF8379A`
+(fields +0x04 and +0x0A are already visible) and the address tables at `0xF81D44`/`0xF82596`.
 
-На выводы по рамке это не влияет: происхождение `0x09FB` уже доказано
-независимо — по совпадению всех используемых битовых полей с параметрами
-кодирования `Ausstattung_1` байт 1.
+This does not affect the box conclusions: the origin of `0x09FB` is already proven
+independently — by matching all used bit fields against the coding parameters of
+`Ausstattung_1` byte 1.
 
 
-## ★ Формат дескриптора 0xF8379A разобран (2026-08-04)
+## ★ Descriptor format at 0xF8379A decoded (2026-08-04)
 
-Формат определён не гаданием по байтам, а **самим кодом** — функцией
-`0xFABF32`, которая обходит таблицу:
+The format was determined not by guessing at bytes, but by **the code itself** — function
+`0xFABF32`, which walks the table:
 
 ```
-ptr = 0xF8379A                     ; кладётся в RAM[0x09E4]
+ptr = 0xF8379A                     ; stored in RAM[0x09E4]
 sum = 0x55 ; xor = 0x55
-для i = 0..35:                     ; CMP A,0x24 -> 36 записей
-    если (byte[ptr+0x0A] & 0x0F) == 1:
-        для k = 1 .. word[ptr+0x02]-1:      ; k стартует с 1, не с 0!
+for i = 0..35:                     ; CMP A,0x24 -> 36 entries
+    if (byte[ptr+0x0A] & 0x0F) == 1:
+        for k = 1 .. word[ptr+0x02]-1:      ; k starts at 1, not 0!
             sum += byte[ word[ptr+0x04] + k ]
             xor ^= byte[ word[ptr+0x04] + k ]
     ptr += 12                       ; MOVN A,#12 ; ADDL A,ptr
 ```
 
-Это **процедура проверки контрольных сумм блоков кодирования**. То, что `k`
-начинается с 1, а не с 0, — прямое подтверждение найденного ранее: байт 0
-каждого блока и есть контрольная сумма, поэтому в неё саму он не входит.
+This is the **coding block checksum verification routine**. The fact that `k`
+starts at 1 rather than 0 is direct confirmation of the earlier finding: byte 0
+of each block is the checksum itself, so it is excluded from the calculation.
 
-### Структура записи (12 байт, 36 штук с 0xF8379A)
+### Record layout (12 bytes, 36 entries starting at 0xF8379A)
 
-| Смещение | Размер | Смысл |
+| Offset | Size | Meaning |
 |---|---|---|
-| +0x00 | u16 | смещение (похоже на адрес в EEPROM) |
-| +0x02 | u16 | **длина блока в байтах** |
-| +0x04 | u16 | **адрес блока в ОЗУ** (банк DTB = 0) |
-| +0x06 | u32 | источник: при `тип & 0x10 == 0` — указатель на значения по умолчанию во flash; при `!= 0` — указатель на код-обработчик |
-| +0x0A | u8 | тип; младший полубитник == 1 → участвует в контрольной сумме |
-| +0x0B | u8 | не выяснено |
+| +0x00 | u16 | offset (likely EEPROM address) |
+| +0x02 | u16 | **block length in bytes** |
+| +0x04 | u16 | **block address in RAM** (bank DTB = 0) |
+| +0x06 | u32 | source: when `type & 0x10 == 0` — pointer to default values in flash; when `!= 0` — pointer to handler code |
+| +0x0A | u8 | type; low nibble == 1 → included in checksum |
+| +0x0B | u8 | unknown |
 
-### Карта «блок кодирования → адрес в ОЗУ»
+### "Coding block → RAM address" map
 
-Записи 1-9 совпали с блоками трассы **по порядку и по длине**:
+Entries 1-9 matched the trace blocks **in order and length**:
 
-| # | Длина | Адрес ОЗУ | Блок |
+| # | Length | RAM address | Block |
 |---|---|---|---|
 | 1 | 18 | `0x13AA` | Steuerung_Anzeige_1 |
 | 2 | 64 | `0x464E` | Check-Control |
@@ -1313,510 +1311,509 @@ sum = 0x55 ; xor = 0x55
 | 30 | 32 | `0x0439` | CBS_01 |
 | 33 | 11 | `0x0A94` | Ausstattung_PL2 |
 
-### ✅ Третье независимое подтверждение [0x09FB]
+### ✅ Third independent confirmation of [0x09FB]
 
-Запись 4: длина **2**, адрес ОЗУ **`0x09FA`**. Блок `Ausstattung_1` по
-SPDATEN имеет размер ровно 2 байта, а `GETRIEBE_ART` лежит в его байте 1 →
+Entry 4: length **2**, RAM address **`0x09FA`**. The `Ausstattung_1` block per
+SPDATEN is exactly 2 bytes long, and `GETRIEBE_ART` lives in byte 1 →
 **`0x09FA + 1 = 0x09FB`**.
 
-Теперь происхождение подтверждено тремя независимыми способами:
-1. совпадение всех используемых битовых полей с параметрами SPDATEN;
-2. значение по умолчанию во flash (`0xF83955` = `00 08`: MOTORSPORT
-   установлен, GETRIEBE_ART = 0 = handschalter — правдоподобная заводская
-   заготовка);
-3. явная запись в таблице дескрипторов.
+Its origin is now confirmed three independent ways:
+1. match of all used bit fields against SPDATEN parameters;
+2. default value in flash (`0xF83955` = `00 08`: MOTORSPORT
+   set, GETRIEBE_ART = 0 = handschalter — plausible factory
+   baseline);
+3. explicit entry in the descriptor table.
 
-### ✅ И третье подтверждение, что DIR[0x71] — НЕ кодирование
+### ✅ And third confirmation that DIR[0x71] is NOT coding
 
-Ни один из 36 дескрипторов не покрывает адрес `0x0171`. Совпадает с тем,
-что в `KMBI_PL2.C08` нет параметра с диапазоном 0..5, и с тем, что прямых
-записей в него нет нигде в образе. `0x0171` — вычисляемая в рантайме
-переменная выбора варианта отображения.
+None of the 36 descriptors cover address `0x0171`. Consistent with the fact
+that `KMBI_PL2.C08` has no parameter with range 0..5, and that there are no direct
+writes to it anywhere in the image. `0x0171` is a runtime-computed
+display variant selection variable.
 
-### Побочная ценность для цели с вольтметром/температурой ОЖ
+### Side benefit for the voltmeter/coolant-temp goal
 
-Таблица даёт полную карту «кодирование → ОЗУ» для 36 областей. Это ровно
-то, что понадобится, чтобы понять, куда прошивка кладёт значения и какие
-области можно переиспользовать.
+The table provides the complete "coding → RAM" map for 36 regions. That is exactly
+what will be needed to understand where the firmware stores values and which
+regions can be reused.
 
-Замечание: `0xFABF32` — только проверка сумм. Процедура **применения**
-кодирования (заливка из EEPROM в ОЗУ) использует ту же таблицу, но
-находится в другом месте; её конкретный цикл всё ещё не найден.
+Note: `0xFABF32` only verifies checksums. The coding **application** routine
+(loading from EEPROM into RAM) uses the same table, but
+lives elsewhere; its exact loop has still not been found.
 
 
-## ★★ Процедура применения кодирования НАЙДЕНА (2026-08-04)
+## ★★ Coding application routine FOUND (2026-08-04)
 
-Найдена целиком подсистема кодирования, работающая по таблице дескрипторов
+Found the entire coding subsystem operating on descriptor table
 `0xF8379A`:
 
-| Адрес | Роль |
+| Address | Role |
 |---|---|
-| `0xFABDF1` | применить **все 36 блоков** — внешний цикл `i < 0x24` |
-| **`0xFABE0C`** | **применить ОДИН блок: копирование в ОЗУ** |
-| `0xFABE8E` | прочитать блок из EEPROM (поля `+0x00` смещение, `+0x02` длина, `+0x04` адрес ОЗУ) -> `CALLP [0xFBD1A4]` |
-| `0xFABF00` | проверка: сверяет суммы с `[0x09F6]`/`[0x09F5]`, итог в `[0x09F8]` |
-| `0xFABF32` | вычисление контрольных сумм по блокам |
-| `0xFBD1A4` | нижний слой доступа к энергонезависимой памяти |
+| `0xFABDF1` | apply **all 36 blocks** — outer loop `i < 0x24` |
+| **`0xFABE0C`** | **apply ONE block: copy to RAM** |
+| `0xFABE8E` | read block from EEPROM (fields `+0x00` offset, `+0x02` length, `+0x04` RAM address) -> `CALLP [0xFBD1A4]` |
+| `0xFABF00` | verify: compares checksums against `[0x09F6]`/`[0x09F5]`, result in `[0x09F8]` |
+| `0xFABF32` | compute checksums over blocks |
+| `0xFBD1A4` | low-level non-volatile memory access layer |
 
-### 0xFABE0C — собственно применение
+### 0xFABE0C — the actual application
 
 ```
-desc = 0xF8379A + индекс*12          ; FABE1F CALLP умножение, FABE23 + база
+desc = 0xF8379A + index*12           ; FABE1F CALLP multiply, FABE23 + base
 RAM[0x09E4] = desc                   ; FABE28
-если (тип >> 4) == 1:                ; FABE2F ASRW A,#4
-    src = CALLP [desc+0x06]          ; FABE43 — вызвать обработчик
-иначе:
-    src = указатель из desc+0x06     ; FABE4E — статические значения во flash
-i = (тип & 0x0F) ? 1 : 0             ; FABE5D — пропуск байта контрольной суммы
-пока i < word[desc+0x02]:            ; FABE83/88
+if (type >> 4) == 1:                 ; FABE2F ASRW A,#4
+    src = CALLP [desc+0x06]          ; FABE43 — invoke handler
+else:
+    src = pointer from desc+0x06     ; FABE4E — static values in flash
+i = (type & 0x0F) ? 1 : 0            ; FABE5D — skip checksum byte
+while i < word[desc+0x02]:           ; FABE83/88
     RAM[ word[desc+0x04] + i ] = src[i]   ; FABE6A..FABE7A
     i++
 ```
 
-Ключевая команда записи — `FABE7A: MOV @RW4+0x00,A`, где `RW4` собран как
-«адрес блока из дескриптора + i». Именно поэтому ни один поиск по
-адресу-операнду ничего не находил: адрес назначения нигде не зашит в
-команду.
+The key write instruction is `FABE7A: MOV @RW4+0x00,A`, where `RW4` is constructed as
+"block address from descriptor + i". That is why no search by
+operand address ever found anything: the destination address is never hardcoded in an
+instruction.
 
-### Замыкание на 0x09FB
+### Closing the loop on 0x09FB
 
-Для блока `Ausstattung_1` (запись 4: длина 2, адрес ОЗУ `0x09FA`, тип 0x01):
-- `тип & 0x0F` = 1, значит `i` стартует с **1** (байт 0 — контрольная сумма)
-- цикл идёт пока `2 > i`, то есть выполняется **ровно одна итерация**
-- записывается `RAM[0x09FA + 1]` = **`RAM[0x09FB]`**
+For the `Ausstattung_1` block (entry 4: length 2, RAM address `0x09FA`, type 0x01):
+- `type & 0x0F` = 1, so `i` starts at **1** (byte 0 is the checksum)
+- the loop runs while `2 > i`, so it executes **exactly one iteration**
+- writes `RAM[0x09FA + 1]` = **`RAM[0x09FB]`**
 
-Это тот самый байт с `GETRIEBE_ART` (биты 6-7) и `MOTORSPORT` (бит 3).
-Цепочка от EEPROM до используемой прошивкой ячейки прослежена полностью.
+That is the exact byte holding `GETRIEBE_ART` (bits 6-7) and `MOTORSPORT` (bit 3).
+The chain from EEPROM to the cell read by firmware is now traced end-to-end.
 
-### Значения по умолчанию во flash
+### Default values in flash
 
-Указатель `+0x06` у записи 4 = `0xF83955`, содержимое `00 08`. То есть
-заводская заготовка: MOTORSPORT установлен, `GETRIEBE_ART` = 0
-(handschalter). Реально закодировано `0x4C` = automatik + MOTORSPORT.
+Pointer `+0x06` for entry 4 = `0xF83955`, contents `00 08`. So the
+factory baseline is: MOTORSPORT set, `GETRIEBE_ART` = 0
+(handschalter). Actually coded: `0x4C` = automatik + MOTORSPORT.
 
-### Разделение по типу подтвердилось
+### Type split confirmed
 
-- тип `0x01` (старший полубайт 0) -> `+0x06` указывает на **данные** во
-  flash `0xF8xxxx` (значения по умолчанию);
-- тип `0x11` (старший полубайт 1) -> `+0x06` указывает на **код**
-  (`0xFAxxxx`/`0xFBxxxx`/`0xFCxxxx`, начинается с `CALLP`), который
-  вычисляет содержимое. Логично для `CBS_01` и `CHECKCONTROL_ALIVE` —
-  там счётчики, а не константы.
+- type `0x01` (high nibble 0) -> `+0x06` points to **data** in
+  flash `0xF8xxxx` (default values);
+- type `0x11` (high nibble 1) -> `+0x06` points to **code**
+  (`0xFAxxxx`/`0xFBxxxx`/`0xFCxxxx`, begins with `CALLP`) that
+  computes the contents. Logical for `CBS_01` and `CHECKCONTROL_ALIVE` —
+  those hold counters rather than constants.
 
-### Что это даёт для побочной цели проекта
+### What this gives for the project's side goal
 
-Полная карта «кодирование -> ОЗУ» плюс найденная процедура заливки: видно,
-какие области ОЗУ заняты кодированием, откуда берутся значения и где стоят
-обработчики. Это база для понимания, куда можно вклиниться при добавлении
-показаний напряжения и температуры ОЖ.
+The full "coding -> RAM" map plus the discovered loading routine: we can see
+which RAM regions are occupied by coding, where values come from, and where the
+handlers live. This is the foundation for figuring out where to hook in when adding
+voltage and coolant-temp readouts.
 
 
-## ★ DIR[0x71] = счётчик состояния, а не конфигурация (2026-08-04)
+## ★ DIR[0x71] = state counter, not configuration (2026-08-04)
 
-Ответ найден: `0x0171` нигде не **присваивается** — он только
-**инкрементируется и декрементируется**. Поэтому все поиски записи по
-значению были обречены.
+Answer found: `0x0171` is never **assigned** anywhere — it is only
+**incremented and decremented**. That is why every search for a write of a
+value was doomed.
 
-Код (`0xFC8A82`, достижим только через таблицы диспетчеризации, поэтому не
-находился по прологам):
+Code (`0xFC8A82`, reachable only via dispatch tables, which is why it wasn't
+found via prologues):
 
 ```
-FC8A82: MOVW RW0, 0x0171          ; RW0 = адрес переменной
-FC8A85: MOV  A, @DTB:RW0          ; RW2 = старое значение
-FC8A88: если [0x2AB6] != 0 -> выход
-FC8A8F: цикл:
-          если [0x0171] >= цель -> FC8AAD
+FC8A82: MOVW RW0, 0x0171          ; RW0 = variable address
+FC8A85: MOV  A, @DTB:RW0          ; RW2 = old value
+FC8A88: if [0x2AB6] != 0 -> exit
+FC8A8F: loop:
+          if [0x0171] >= target -> FC8AAD
 FC8A95:   idx = [0x0171]
-FC8A9C:   ADDL A, 0xF840EE ; MOVW A,@RL2 ; CALL RW4   ; обработчик «шаг вверх»
-FC8AA9:   INC @DTB:RW0                                 ; <<<< увеличить
+FC8A9C:   ADDL A, 0xF840EE ; MOVW A,@RL2 ; CALL RW4   ; "step up" handler
+FC8AA9:   INC @DTB:RW0                                ; <<<< increment
           BRA FC8AC3
-FC8AAD:   DEC @DTB:RW0                                 ; <<<< уменьшить
-FC8AB6:   ADDL A, 0xF840E4 ; MOVW A,@RL2 ; CALL RW4   ; обработчик «шаг вниз»
-FC8AC3: цель = CALL 0xFC882C
-FC8AC7: если [0x0171] != цель -> цикл
-FC8ACD: если [0x0171] != RW2:
-FC8AD4:    MOV DIR[0x70], RW2      ; сохранить предыдущее состояние в 0x0170
+FC8AAD:   DEC @DTB:RW0                                ; <<<< decrement
+FC8AB6:   ADDL A, 0xF840E4 ; MOVW A,@RL2 ; CALL RW4   ; "step down" handler
+FC8AC3: target = CALL 0xFC882C
+FC8AC7: if [0x0171] != target -> loop
+FC8ACD: if [0x0171] != RW2:
+FC8AD4:    MOV DIR[0x70], RW2     ; save previous state in 0x0170
 ```
 
-**Это конечный автомат перехода состояний.** Переменная пошагово движется к
-целевому значению (его даёт `0xFC882C`), и на каждом шаге вызывается
-обработчик из таблицы: `0xF840EE` при увеличении, `0xF840E4` при
-уменьшении. Соседний `DIR[0x70]` = предыдущее состояние.
+**It is a state-transition finite state machine.** The variable steps toward a
+target value (supplied by `0xFC882C`), and on each step a
+handler is called from a table: `0xF840EE` when incrementing, `0xF840E4` when
+decrementing. The adjacent `DIR[0x70]` = previous state.
 
-Это объясняет всё разом:
-- почему нет ни одной записи значения — только `INC`/`DEC`;
-- почему индексируются таблицы ровно по 6 записей — 6 состояний, у каждого
-  свои обработчики входа/выхода (найдено уже 7 таких таблиц:
+This explains everything at once:
+- why there isn't a single value write — only `INC`/`DEC`;
+- why tables of exactly 6 entries are indexed — 6 states, each with its
+  own enter/exit handlers (7 such tables found already:
   `0xF8406C`, `0xF84078`, `0xF84084`, `0xF840CC`, `0xF840D8`, `0xF840E4`,
   `0xF840EE`);
-- почему его нет среди 36 дескрипторов кодирования — это рантайм-состояние.
+- why it is not among the 36 coding descriptors — it is runtime state.
 
-### ⚠️ Поправка к прежней трактовке
+### ⚠️ Correction to earlier interpretation
 
-Я предполагал, что `DIR[0x71]` «похоже на число передач» и что условие
-`DIR[0x71] < 4` в геттере рамки связано с числом ступеней коробки.
-**Это неверно.** Переменная — индекс текущего состояния/экрана приборки.
-Условие в геттере означает «показывать рамку только начиная с состояния 4»,
-то есть привязано к режиму отображения, а не к трансмиссии.
+I had guessed that `DIR[0x71]` "looks like gear count" and that the condition
+`DIR[0x71] < 4` in the box getter was tied to the number of gears.
+**That is wrong.** The variable is the index of the cluster's current state/screen.
+The condition in the getter means "show the box only starting from state 4",
+i.e. it is tied to display mode, not transmission.
 
-Совпадение с наблюдением владельца (6-ступенчатая коробка -> рамка есть)
-сохраняется, но объясняется иначе: в рабочем режиме приборка находится в
-состоянии >= 4, а не «потому что 6 передач >= 4».
+The match with the owner's observation (6-speed gearbox -> box is present)
+still holds, but for a different reason: in normal operating mode the cluster is in
+state >= 4, not "because 6 gears >= 4".
 
-### Что осталось невыясненным
+### What remains unknown
 
-Что именно возвращает `0xFC882C` как целевое состояние (он вызывает
-`CALLP [0xFC8DDC]` и по умолчанию подставляет 6). Смысл шести состояний не
-расшифрован — для этого надо разобрать обработчики из семи таблиц.
+What exactly `0xFC882C` returns as the target state (it calls
+`CALLP [0xFC8DDC]` and defaults to 6). The meaning of the six states has not
+been decoded — that requires analyzing the handlers from the seven tables.
 
 
-## ★ Обработчики семи таблиц разобраны: DIR[0x71] — уровень инициализации (2026-08-04)
+## ★ Seven-table handlers analyzed: DIR[0x71] is the initialization level (2026-08-04)
 
-### Структура оказалась матрицей переходов 10x6
+### The structure turned out to be a 10x6 transition matrix
 
-Не семь отдельных таблиц, а регулярная сетка: базы идут с шагом `-0x10`
-(`0xF8406C`, `0xF84078`, `0xF84084`, `0xF84090` ... `0xF840CC`), в каждой
-6 записей. Записи ведут в ряд коротких заглушек в банке `0xFC`, ряды с
-шагом `0x10`, внутри ряда смещения `+0, +1, +4, +7, +10, +13`:
+Not seven separate tables, but a regular grid: the bases step by `-0x10`
+(`0xF8406C`, `0xF84078`, `0xF84084`, `0xF84090` ... `0xF840CC`), each with
+6 entries. The entries point to a row of short stubs in bank `0xFC`, with rows
+spaced by `0x10` and intra-row offsets `+0, +1, +4, +7, +10, +13`:
 
 ```
-FC894D: RET                      ; первая запись каждого ряда — пустой переход
+FC894D: RET                      ; first entry of each row is a no-op transition
 FC894E: JMP 0xFC7E8A
 FC8951: JMP 0xFC7E9F
 FC8954: JMP 0xFC7FAA
 FC8957: JMP 0xFC80B5
 FC895A: JMP 0xFC81C0
-FC895D: RET                      ; следующий ряд
+FC895D: RET                      ; next row
 ...
 ```
 
-Автомат `DIR[0x71]` использует две из них: **`0xF840E4` — шаг вниз**,
-**`0xF840EE` — шаг вверх**.
+The `DIR[0x71]` state machine uses two of them: **`0xF840E4` — step down**,
+**`0xF840EE` — step up**.
 
-| | Обработчики |
+| | Handlers |
 |---|---|
-| вверх | `FC885B`, `FC887A`, `FC88D2`, `FC88D5`, `FC88D8` |
-| вниз | `FC88DB`, `FC88F2`, `FC890B`, `FC890E`, `FC8911` |
+| up | `FC885B`, `FC887A`, `FC88D2`, `FC88D5`, `FC88D8` |
+| down | `FC88DB`, `FC88F2`, `FC890B`, `FC890E`, `FC8911` |
 
-### Симметрия обработчиков раскрывает смысл
+### Handler symmetry reveals the meaning
 
 ```
-вверх[0] FC885B:  MOVN A,#4 ; CALLP [0xFEC4AB]     ; ВКЛЮЧИТЬ периферию (маска 4)
-вниз[0]  FC88DB:  MOVN A,#4 ; CALLP [0xFEC638]     ; ВЫКЛЮЧИТЬ периферию (маска 4)
+up[0]    FC885B:  MOVN A,#4 ; CALLP [0xFEC4AB]     ; ENABLE peripherals (mask 4)
+down[0]  FC88DB:  MOVN A,#4 ; CALLP [0xFEC638]     ; DISABLE peripherals (mask 4)
 ```
 
-`0xFEC638` — это функция, разобранная ещё в начале расследования: по битам
-маски гасит периферийные регистры (`CLRB IO[0x2D]:4`, `IO[0x5E]:2`,
-`IO[0x50]:3`, `IO[0x52]:3`, `MOVW IO[0x7E],0` ...). Значит `0xFEC4AB` —
-её парная, включающая ту же периферию.
+`0xFEC638` is the function analyzed back at the start of the investigation:
+using the mask bits, it clears peripheral registers (`CLRB IO[0x2D]:4`, `IO[0x5E]:2`,
+`IO[0x50]:3`, `IO[0x52]:3`, `MOVW IO[0x7E],0` ...). Therefore `0xFEC4AB` is
+its counterpart that enables the same peripherals.
 
-Остальные обработчики того же характера: `вниз[4]` заканчивается
-`CLRB IO[0xA0]:4` (сброс аппаратного выхода), `вверх[1]` последовательно
-инициализирует подсистемы с таймингами `0x14`, `0x07`, `0x0A` в
-`[0x25E6]`/`[0x25E4]` и вызовами `CALLP [0xFECD8D]` с номерами 5, 6, ...
+The remaining handlers have the same character: `down[4]` ends with
+`CLRB IO[0xA0]:4` (clearing a hardware output), `up[1]` sequentially
+initializes subsystems with timings `0x14`, `0x07`, `0x0A` in
+`[0x25E6]`/`[0x25E4]` and calls `CALLP [0xFECD8D]` with indices 5, 6, ...
 
-**Вывод: `DIR[0x71]` — уровень включения/инициализации приборки (0..5).**
-Движение вверх поэтапно включает подсистемы, вниз — поэтапно выключает.
-`DIR[0x70]` хранит предыдущий уровень.
+**Conclusion: `DIR[0x71]` is the instrument cluster power-on/initialization level (0..5).**
+Stepping up brings subsystems online stage by stage; stepping down shuts them down stage by stage.
+`DIR[0x70]` stores the previous level.
 
-### Что это значит для рамки
+### What this means for the frame
 
-Условие в геттере `DIR[0x71] < 4 -> вернуть 0` означает:
-**не рисовать рамку, пока приборка не поднялась до уровня инициализации 4.**
-Это защита от отрисовки на непрогретой/недоинициализированной панели, а не
-что-либо связанное с трансмиссией.
+The condition in the getter `DIR[0x71] < 4 -> return 0` means:
+**do not draw the frame until the cluster has reached initialization level 4.**
+This is a safeguard against rendering on a cold/under-initialized panel, not
+anything related to the transmission.
 
-### Поправка к раннему выводу
+### Correction to an earlier conclusion
 
-В разделе про 62 уникальные функции я разобрал `0xFEC638` и записал, что
-это «процедура отключения периферии, к дисплею отношения не имеет».
-**Отношение имеет**: это шаг выключения того самого секвенсора питания
-дисплея, который гейтит отрисовку рамки. Тогда связь не была видна, потому
-что функция достижима только через матрицу переходов.
+In the section on the 62 unique functions, I analyzed `0xFEC638` and wrote that
+it is "a peripheral shutdown routine, unrelated to the display."
+**It IS related**: it is the shutdown step of the very display power sequencer
+that gates drawing the frame. The connection was not visible earlier because
+the function is only reachable through the transition matrix.
 
 
-## ★ Что делает каждый уровень DIR[0x71] (2026-08-04)
+## ★ What each DIR[0x71] level does (2026-08-04)
 
-Обработчик берётся по **текущему** состоянию: `вверх[i]` выполняется при
-переходе `i -> i+1`, `вниз[i]` — при переходе `i+1 -> i` (значение
-декрементируется до чтения индекса).
+The handler is indexed by the **current** state: `up[i]` runs on the
+transition `i -> i+1`, `down[i]` runs on the transition `i+1 -> i` (the value
+is decremented before reading the index).
 
-| Переход | Обработчик | Что делает |
+| Transition | Handler | What it does |
 |---|---|---|
-| **0 -> 1** | `FC885B` | обнуляет `DIR[0x78/79/7A]`, `CALL 0xFC7571`, **включает периферию** `CALLP [0xFEC4AB]` с маской 4 |
-| **1 -> 2** | `FC887A` | тайминги `[0x25E6]`/`[0x25E4]` = 0x14, 0x07, 0x0A; последовательность `CALLP [0xFECD8D]` с номерами 5, 6 — поэтапный подъём подсистем с проверками |
-| **2 -> 3** | `FC77F2` | самый крупный шаг: 131 инструкция, работа с `IO[0x31]`, вызовы ~8 модулей |
-| **3 -> 4** | `FC7964` | 63 инструкции; **единственный, кто трогает модуль индикатора передачи** (`0xFAFDC6`) |
-| **4 -> 5** | `FC7A4E` | **`RET` — не делает ничего** |
-| 1 -> 0 | `FC88DB` | **выключает периферию** `CALLP [0xFEC638]` с маской 4 (парная к 0xFEC4AB) |
-| 2 -> 1 | `FC7AD6` | 75 инструкций; трогает модуль индикатора (`0xFAFDC4`) |
-| 3 -> 2 | `FC7BD2` | 92 инструкции, `IO[0x31]` |
-| 4 -> 3 | `FC7CD9` | 45 инструкций |
-| 5 -> 4 | `FC8911` | `CLRB IO[0xA0]:4` (сам `0xFC7D8B` = `RET`) |
+| **0 -> 1** | `FC885B` | zeros `DIR[0x78/79/7A]`, `CALL 0xFC7571`, **enables peripherals** `CALLP [0xFEC4AB]` with mask 4 |
+| **1 -> 2** | `FC887A` | timings `[0x25E6]`/`[0x25E4]` = 0x14, 0x07, 0x0A; sequence of `CALLP [0xFECD8D]` with indices 5, 6 — staged subsystem bring-up with checks |
+| **2 -> 3** | `FC77F2` | largest step: 131 instructions, works with `IO[0x31]`, calls ~8 modules |
+| **3 -> 4** | `FC7964` | 63 instructions; **the only one that touches the gear indicator module** (`0xFAFDC6`) |
+| **4 -> 5** | `FC7A4E` | **`RET` — does nothing** |
+| 1 -> 0 | `FC88DB` | **disables peripherals** `CALLP [0xFEC638]` with mask 4 (counterpart to 0xFEC4AB) |
+| 2 -> 1 | `FC7AD6` | 75 instructions; touches the indicator module (`0xFAFDC4`) |
+| 3 -> 2 | `FC7BD2` | 92 instructions, `IO[0x31]` |
+| 4 -> 3 | `FC7CD9` | 45 instructions |
+| 5 -> 4 | `FC8911` | `CLRB IO[0xA0]:4` (`0xFC7D8B` itself = `RET`) |
 
-### Почему рамка требует уровень >= 4
+### Why the frame requires level >= 4
 
-`0xFAFDC6` — сброс модуля индикатора передачи, вызываемый **только** на
-переходе 3 -> 4:
+`0xFAFDC6` is the gear indicator module reset, called **only** on the
+3 -> 4 transition:
 
 ```
 FAFDC6: A = [0x09FB] >> 6         ; GETRIEBE_ART
-FAFDCF: BZ -> выход               ; если == ssg (2), ничего не делать
-FAFDD1: MOV  [0x0D04], 0x20       ; символ = пробел
-FAFDD6: MOV  [0x0D05], 0x20       ; символ = пробел
-FAFDDB: MOVW [0x0CF6], 0          ; СБРОС АТРИБУТА РАМКИ
+FAFDCF: BZ -> exit                ; if == ssg (2), do nothing
+FAFDD1: MOV  [0x0D04], 0x20       ; character = space
+FAFDD6: MOV  [0x0D05], 0x20       ; character = space
+FAFDDB: MOVW [0x0CF6], 0          ; CLEAR FRAME ATTRIBUTE
 FAFDEA: MOV  [0x0CFC], 0
 FAFDEE: RETP
 ```
 
-То есть модуль индикатора приводится в исходное состояние именно на входе
-в уровень 4. Ниже уровня 4 он не инициализирован, поэтому геттер и
-возвращает 0 — рисовать нечего. Условие `DIR[0x71] < 4` в геттере и этот
-сброс — две стороны одного и того же: **индикатор передачи живёт начиная
-с уровня 4**.
+So the indicator module is brought to its initial state specifically upon entering
+level 4. Below level 4 it is not initialized, which is why the getter
+returns 0 — there is nothing to draw. The `DIR[0x71] < 4` condition in the getter
+and this reset are two sides of the same coin: **the gear indicator lives starting
+at level 4**.
 
-Отдельно любопытно: сброс **пропускается при `GETRIEBE_ART == ssg`**. Та же
-проверка «тип коробки == секвентальная», что и в геттере рамки: у ssg
-модуль ведёт себя иначе и не гасится в пробелы.
+Separately noteworthy: the reset is **skipped when `GETRIEBE_ART == ssg`**. The same
+"transmission type == sequential" check as in the frame getter: for ssg,
+the module behaves differently and is not cleared to spaces.
 
-### Уровень 5 практически пуст
+### Level 5 is practically empty
 
-`вверх[4]` = `RET`. Ничего не включается. Только на обратном пути
-(`вниз[4]`) сбрасывается `IO[0xA0]:4`. Похоже, 5 — это «рабочий» уровень,
-отличающийся от 4 одним аппаратным сигналом.
+`up[4]` = `RET`. Nothing is turned on. Only on the way back down
+(`down[4]`) is `IO[0xA0]:4` cleared. It looks like 5 is the "operating" level,
+differing from 4 by a single hardware signal.
 
-### Оговорка
+### Caveat
 
-Уровни 2 -> 3 и 3 -> 4 вызывают по 8+ модулей каждый; я охарактеризовал их
-структурно (объём, задействованная периферия, наличие вызова модуля
-индикатора), но не именовал все подсистемы поимённо — для этого нужно
-разбирать каждый вызываемый модуль отдельно. На вопрос про рамку это уже
-не влияет.
+Transitions 2 -> 3 and 3 -> 4 each call 8+ modules; I characterized them
+structurally (size, peripherals used, presence of the indicator module call),
+but did not name every subsystem individually — doing so requires analyzing
+each called module separately. This no longer affects the question about the frame.
 
 
-## ★ Модули переходов 2->3 и 3->4 (2026-08-04)
+## ★ Modules of transitions 2->3 and 3->4 (2026-08-04)
 
-### Архитектура: у каждого модуля своя точка входа на каждый уровень
+### Architecture: each module has its own entry point per level
 
-Переход 2->3 вызывает **38** функций, переход 3->4 — **28**. Их адреса идут
-парами: `0xFC9129`/`0xFC9135`, `0xFCA1CE`/`0xFCA1FC`, `0xFD2ED6`/`0xFD2F6F`
-и так далее. **19 модулей спарено** (близкие адреса = один модуль),
-19 встречаются только в 2->3, 9 только в 3->4.
+Transition 2->3 calls **38** functions; transition 3->4 calls **28**. Their addresses come in
+pairs: `0xFC9129`/`0xFC9135`, `0xFCA1CE`/`0xFCA1FC`, `0xFD2ED6`/`0xFD2F6F`,
+and so on. **19 modules are paired** (adjacent addresses = same module),
+19 appear only in 2->3, and 9 only in 3->4.
 
-То есть приборка построена как набор подсистем, у каждой из которых
-**отдельная точка входа под каждый уровень инициализации**, а автомат
-`DIR[0x71]` на каждом шаге обходит их все.
+So the cluster is built as a set of subsystems, each with a
+**separate entry point for each initialization level**, and the `DIR[0x71]`
+state machine walks through all of them on each step.
 
-### Спаренные модули (вход для уровня 3 / для уровня 4)
+### Paired modules (entry for level 3 / for level 4)
 
-| Уровень 3 | Уровень 4 | Инстр. | Характерные адреса | Что это |
+| Level 3 | Level 4 | Instrs. | Characteristic addresses | What it is |
 |---|---|---|---|---|
-| `F9CEC9` | `F9CEC3` | 4/1 | `0x2A2A` | **Наружная температура** (внутри блока Aussentemperatur `0x2A1B..0x2A2E`) |
-| `FCEDC0` | `FCEE3C` | 30/6 | `0x0ED2`, `0x0ED4` | **Пробег/путь (WEG)** (внутри блока `0x0ED1..0x0ED9`) |
-| `FB6DAA` | `FB6DE7` | 34/**151** | `0x09FB`, `0x2632` | **Группа индикатора**: читает GETRIEBE_ART и флаг обновления `0x2632`, тот же, что в распаковщике `0x1D2` |
-| `FD2ED6` | `FD2F6F` | 27/13 | `0x13A5..0x13A8` | рядом с блоком Steuerung_Anzeige_1 (`0x13AA`) |
-| `FC55B8` | `FC55BB` | 25/11 | `0x1060`, `0x117E` | не опознан |
-| `FCA875` | `FCA89F` | 9/9 | `0x126C`, `0x2FD1` | не опознан |
-| `FDAB41` | `FDAB71` | 5/17 | `0x15E6`, `0x2AE8` | не опознан |
-| `FD5CD/D2` | `F9D5E0/695` | | `0x032B..0x033A` | прямая страница, не опознан |
-| `FA00A6` | `FA0095` | 14/3 | `0x036A`, `0x037F` | не опознан |
-| `FAB644` | `FAB666` | 8/7 | `0x09BA`, `0x262C` | не опознан |
-| `FC8DA3` | `FC8DA3` | 27/27 | `0x1172`, `0x25FA` | общий для обоих уровней |
-| остальные | | | | без характерных признаков |
+| `F9CEC9` | `F9CEC3` | 4/1 | `0x2A2A` | **Outside temperature** (inside the Aussentemperatur block `0x2A1B..0x2A2E`) |
+| `FCEDC0` | `FCEE3C` | 30/6 | `0x0ED2`, `0x0ED4` | **Mileage/distance (WEG)** (inside block `0x0ED1..0x0ED9`) |
+| `FB6DAA` | `FB6DE7` | 34/**151** | `0x09FB`, `0x2632` | **Indicator group**: reads GETRIEBE_ART and update flag `0x2632`, the same one as in the `0x1D2` unpacker |
+| `FD2ED6` | `FD2F6F` | 27/13 | `0x13A5..0x13A8` | adjacent to the Steuerung_Anzeige_1 block (`0x13AA`) |
+| `FC55B8` | `FC55BB` | 25/11 | `0x1060`, `0x117E` | unidentified |
+| `FCA875` | `FCA89F` | 9/9 | `0x126C`, `0x2FD1` | unidentified |
+| `FDAB41` | `FDAB71` | 5/17 | `0x15E6`, `0x2AE8` | unidentified |
+| `FD5CD/D2` | `F9D5E0/695` | | `0x032B..0x033A` | direct page, unidentified |
+| `FA00A6` | `FA0095` | 14/3 | `0x036A`, `0x037F` | unidentified |
+| `FAB644` | `FAB666` | 8/7 | `0x09BA`, `0x262C` | unidentified |
+| `FC8DA3` | `FC8DA3` | 27/27 | `0x1172`, `0x25FA` | shared by both levels |
+| others | | | | no distinguishing features |
 
-### Модули только в 2->3
+### Modules only in 2->3
 
-Самые содержательные:
-- `FC7686` (108 инстр.) — **управление отображением**: блок
-  `Steuerung_Anzeige_1` + `IO[0x32]`
-- `FC7571` (99 инстр.) — блок `Ausstattung_1` + `IO[0x31]`
-- `FEC638` (196 инстр.) — **гашение периферии** (`IO[0x29]`, `0x2D`, `0x30`,
+Most notable:
+- `FC7686` (108 instrs.) — **display control**:
+  `Steuerung_Anzeige_1` block + `IO[0x32]`
+- `FC7571` (99 instrs.) — `Ausstattung_1` block + `IO[0x31]`
+- `FEC638` (196 instrs.) — **peripheral shutdown** (`IO[0x29]`, `0x2D`, `0x30`,
   `0x35`, `0x50`)
 
-### Модули только в 3->4 — здесь ключ к рамке
+### Modules only in 3->4 — here is the key to the frame
 
-- **`FAFDC6`** — сброс модуля индикатора передачи (символы в пробелы,
-  атрибут рамки `[0x0CF6]` в ноль). **Вызывается только на этом переходе**
-  — вот почему рамка требует уровня >= 4.
-- `FB6DE7` — 151 инструкция, самый крупный модуль перехода, работает с
+- **`FAFDC6`** — gear indicator module reset (characters set to spaces,
+  frame attribute `[0x0CF6]` zeroed). **Called only on this transition**
+  — which is why the frame requires level >= 4.
+- `FB6DE7` — 151 instructions, the largest module of the transition; works with
   `0x09FB` (GETRIEBE_ART)
 - `FC8D9F` — `CLRB IO[0xA8]:2`
 
-### Оговорка о границах разбора
+### Caveat on the scope of analysis
 
-Уверенно опознаны по карте ОЗУ из дескрипторов кодирования только те модули,
-что обращаются **внутрь** известных блоков: наружная температура, пробег,
-группа индикатора, управление отображением. Остальные работают со своими
-рабочими переменными, часто расположенными рядом с блоком, но вне его, —
-по одним адресам их назвать нельзя. Для них в таблице приведены точки входа
-и характерные адреса, чтобы можно было продолжить позже.
+Using the RAM map from the coding descriptors, only those modules that access
+**inside** known blocks are reliably identified: outside temperature, mileage,
+indicator group, and display control. The rest work with their own
+working variables, often located next to a block but outside it —
+they cannot be named from addresses alone. Their entry points and
+characteristic addresses are listed in the table so work can continue later.
 
 
-## ★ Модуль FB6DE7 разобран (2026-08-04)
+## ★ Module FB6DE7 analyzed (2026-08-04)
 
-Самый крупный модуль перехода 3->4 (151 инструкция). Оказался
-**инициализатором состояния элементов отображения уровня 4**.
+The largest module of transition 3->4 (151 instructions). It turned out to be
+the **state initializer for level 4 display elements**.
 
-### Часть 1: очистка таблицы состояний
+### Part 1: clearing the state table
 
-17 повторяющихся вызовов `CALLP [0xFCF61B]` с аргументами (адрес, 0, 3).
-Сам `0xFCF61B` проверен — внутри `FILSI`, то есть это **заполнение памяти**
-(memset). Очищаются 17 областей по 3 байта:
+17 repeated calls to `CALLP [0xFCF61B]` with arguments (address, 0, 3).
+`0xFCF61B` itself was checked — inside it uses `FILSI`, so it is a **memory fill**
+(memset). Seventeen 3-byte regions are cleared:
 
 ```
 0BC0 0BC3 0BC6 0BC9 0BCC 0BCF | 0BD8 | 0BDE | 0BE7 | 0BED 0BF0 0BF3 |
 0BF9 0BFC 0BFF 0C02 | 0C08
 ```
 
-Шаг в основном 3 байта, но местами 6 и 9 — часть записей пропускается, то
-есть таблица разрежённая: обнуляются не все элементы, а выборочно.
+The stride is mostly 3 bytes, with gaps of 6 and 9 in places — some entries are skipped,
+so the table is sparse: not all elements are zeroed, only selected ones.
 
-### Часть 2: включение двух элементов с проверкой типа коробки
+### Part 2: enabling two elements with a transmission-type check
 
 ```
 FB6ED5: A = [0x09FB] >> 6      ; GETRIEBE_ART
-FB6EDE: BZ -> пропустить       ; если == ssg, блок ниже НЕ выполняется
-FB6EE0: SETB [0x0BB8]:6        ; включить элемент A
-FB6EE4: CLRB [0x0BB8]:4        ; сбросить его признак «завершён»
-FB6EE8: MOV  [0x0BA8], 0       ; обнулить счётчик A
-FB6EEC: SETB [0x0BB8]:7        ; включить элемент B — ВСЕГДА
+FB6EDE: BZ -> skip             ; if == ssg, the block below is NOT executed
+FB6EE0: SETB [0x0BB8]:6        ; enable element A
+FB6EE4: CLRB [0x0BB8]:4        ; clear its "done" flag
+FB6EE8: MOV  [0x0BA8], 0       ; reset counter A
+FB6EEC: SETB [0x0BB8]:7        ; enable element B — ALWAYS
 FB6EF0: CLRB [0x0BB8]:5
-FB6EF4: MOV  [0x0BA9], 0       ; обнулить счётчик B
+FB6EF4: MOV  [0x0BA9], 0       ; reset counter B
 ```
 
-### Что это за элементы: одноразовые таймеры
+### What these elements are: one-shot timers
 
-Потребитель — `0xFB6F38`:
+Consumer — `0xFB6F38`:
 
 ```
-если не «завершён» и включён:
-    [0x0BA8] += 1 ; если > 0x20 (32)  -> пометить завершённым, выключить
-    [0x0BA9] += 1 ; если > 0x3C (60)  -> пометить завершённым, выключить
+if not "done" and enabled:
+    [0x0BA8] += 1 ; if > 0x20 (32)  -> mark done, disable
+    [0x0BA9] += 1 ; if > 0x3C (60)  -> mark done, disable
 ```
 
-То есть `[0x0BB8]` — битовая маска: биты 6/7 «элемент активен», биты 4/5
-«отработал». `[0x0BA8]`/`[0x0BA9]` — счётчики с порогами **32** и **60**
-тиков. Оба самовыключаются по достижении порога — классические таймауты
-показа.
+So `[0x0BB8]` is a bitmask: bits 6/7 mean "element active", bits 4/5 mean
+"finished". `[0x0BA8]`/`[0x0BA9]` are counters with thresholds of **32** and **60**
+ticks. Both self-disable upon reaching their threshold — classic display
+timeouts.
 
-### Зеркальная точка для ssg
+### Mirror site for ssg
 
-По `0xFB6D4D` стоит та же проверка, но **с обратным условием**:
+At `0xFB6D4D` there is the same check, but **with the opposite condition**:
 
 ```
 FB6D4D: A = [0x09FB] >> 6
-FB6D56: BNZ -> пропустить      ; если != ssg, НЕ выполнять
+FB6D56: BNZ -> skip              ; if != ssg, do NOT execute
 FB6D58: SETB [0x0BB8]:6 ; CLRB [0x0BB8]:4 ; MOV [0x0BA8],0
 ```
 
-То есть таймер A запускается **в обоих случаях, но из разных мест**: при
-обычной коробке — на переходе в уровень 4, при ssg — из другой точки.
-Таймер B (60 тиков) стартует всегда на уровне 4.
+So timer A is started **in both cases, but from different places**: for a
+regular transmission, on the transition into level 4; for ssg, from another point.
+Timer B (60 ticks) always starts at level 4.
 
-Это уже **третье** место в прошивке, где отдельно выделяется
-`GETRIEBE_ART == ssg` (первые два: геттер атрибута рамки `0xFAFEB3` и
-сброс модуля индикатора `0xFAFDC6`).
+This is already the **third** place in the firmware where
+`GETRIEBE_ART == ssg` is singled out (the first two: frame attribute getter `0xFAFEB3`
+and indicator module reset `0xFAFDC6`).
 
-### Оговорка
+### Caveat
 
-Назначение самих таймаутов (что именно показывается 32 и 60 тиков) не
-установлено — для этого надо проследить, кто читает признаки «завершён»
-(биты 4/5 маски `0x0BB8`). Структура при этом ясна полностью.
+The purpose of the timeouts themselves (what exactly is displayed for 32 and 60 ticks)
+has not been established — that requires tracing who reads the "done" flags
+(bits 4/5 of mask `0x0BB8`). The structure itself is completely clear.
 
 
-## ★ Читатели битов 4/5 маски 0x0BB8 (2026-08-04)
+## ★ Readers of bits 4/5 of mask 0x0BB8 (2026-08-04)
 
-Всего обращений к `0x0BB8` — 19. Установка/сброс внутри уже разобранных
-`0xFB6DE7` и `0xFB6F38`; **внешних читателя два**.
+There are 19 total references to `0x0BB8`. Setting/clearing happens inside the
+already analyzed `0xFB6DE7` and `0xFB6F38`; there are **two external readers**.
 
-### Бит 4 (таймер A, 32 тика) -> ТОЛЬКО для ssg
+### Bit 4 (timer A, 32 ticks) -> ONLY for ssg
 
-`0xFB7986`, и решающее — условия перед ним:
+`0xFB7986`, and the decisive part is the conditions preceding it:
 
 ```
 FB7970: A = [0x09FB] >> 6      ; GETRIEBE_ART
-FB7979: BZ  -> продолжить      ; ТОЛЬКО если == ssg (2)
-FB797B: JMP -> выход           ; иначе блок пропускается целиком
-FB797E: BBS [0x0C31]:0 -> продолжить
-FB7986: BBS [0x0BB8]:4 -> продолжить    ; только если таймер A отработал
-FB798E: ... собственно работа
+FB7979: BZ  -> continue        ; ONLY if == ssg (2)
+FB797B: JMP -> exit            ; otherwise the block is skipped entirely
+FB797E: BBS [0x0C31]:0 -> continue
+FB7986: BBS [0x0BB8]:4 -> continue       ; only if timer A has finished
+FB798E: ... actual work
 ```
 
-То есть таймер A (32 тика) — это **задержка перед включением ветки
-отображения, специфичной для секвентальной коробки**. Обычные коробки сюда
-не заходят вообще.
+So timer A (32 ticks) is a **delay before enabling a display branch
+specific to the sequential gearbox**. Regular gearboxes never enter here
+at all.
 
-Это **четвёртое** место, где прошивка отдельно выделяет
-`GETRIEBE_ART == ssg`. Полный список:
-1. геттер атрибута рамки `0xFAFEB3`;
-2. сброс модуля индикатора `0xFAFDC6`;
-3. запуск таймера A в `0xFB6DE7` / зеркальная точка `0xFB6D4D`;
-4. эта ветка `0xFB7970`.
+This is the **fourth** place where the firmware singles out
+`GETRIEBE_ART == ssg`. Full list:
+1. frame attribute getter `0xFAFEB3`;
+2. indicator module reset `0xFAFDC6`;
+3. timer A launch in `0xFB6DE7` / mirror site `0xFB6D4D`;
+4. this branch `0xFB7970`.
 
-### Бит 5 (таймер B, 60 тиков) -> показ элемента 0x1E
+### Bit 5 (timer B, 60 ticks) -> showing element 0x1E
 
 `0xFB7642`:
 
 ```
-FB763B: A = [0x410E] & 0x0C ; BZ -> пропустить   ; байт CAN-буфера
-FB7642: BBC [0x0BB8]:5      -> пропустить        ; таймер B не отработал
-FB7647: BBC [0x0C39]:4      -> пропустить
+FB763B: A = [0x410E] & 0x0C ; BZ -> skip         ; CAN buffer byte
+FB7642: BBC [0x0BB8]:5      -> skip              ; timer B has not finished
+FB7647: BBC [0x0C39]:4      -> skip
 FB764C: PUSHW 0x20 ; PUSHW 1 ; PUSHW 0x1E
-FB7654: CALL 0xFB65C7                            ; показать элемент 0x1E
+FB7654: CALL 0xFB65C7                            ; show element 0x1E
 ```
 
-`0xFB65C7` — функция показа элемента по идентификатору (рядом, на
-`0xFB7630`, тот же вызов с идентификатором `0x1F`). `0x410E` лежит в
-области приёмных буферов CAN (напомню, `0x1D2` разбирается из `0x4140`).
+`0xFB65C7` is the function that shows an element by ID (nearby, at
+`0xFB7630`, is the same call with ID `0x1F`). `0x410E` lies in the
+CAN receive buffer area (recall that `0x1D2` is unpacked from `0x4140`).
 
-Смысл: элемент `0x1E` разрешается показывать только после того, как с
-момента выхода на уровень 4 прошло 60 тиков, и при этом пришло
-подтверждение по шине и установлен флаг `[0x0C39]:4`. Классическая
-защита от показа на непрогретой системе.
+Meaning: element `0x1E` is allowed to be shown only after 60 ticks have
+elapsed since entering level 4, a confirmation has arrived on the bus,
+and flag `[0x0C39]:4` is set. A classic guard against displaying on a
+cold/uninitialized system.
 
-### Итог по таймерам
+### Summary of timers
 
-| Таймер | Порог | Что гейтит |
+| Timer | Threshold | What it gates |
 |---|---|---|
-| A (`0x0BA8`, бит 4) | 32 тика | ветка отображения **только для ssg** |
-| B (`0x0BA9`, бит 5) | 60 тиков | показ элемента `0x1E` (плюс условия по CAN и флагу) |
+| A (`0x0BA8`, bit 4) | 32 ticks | display branch **only for ssg** |
+| B (`0x0BA9`, bit 5) | 60 ticks | showing element `0x1E` (plus CAN and flag conditions) |
 
 
-## ★ 0xFB65C7 — показ элемента по номеру (2026-08-04)
+## ★ 0xFB65C7 — showing an element by ID (2026-08-04)
 
-### Сигнатура и логика
+### Signature and logic
 
-`show_element(id, flag, cond)` — три слова через стек, последний `PUSHW`
-перед `CALL` это первый аргумент (номер элемента).
+`show_element(id, flag, cond)` — three words passed on the stack; the last `PUSHW`
+before `CALL` is the first argument (element ID).
 
 ```
 FB65CB: id = @RW3+0x04
-FB65CF: если id == 8 -> выход
+FB65CF: if id == 8 -> exit
 FB65D6: MOVN A,#3 ; MULUW A,RW1        ; id * 3
-FB65DA: MOVEA RW4, @RW0+0x0BBA         ; &таблица[id]   <<< база 0x0BBA, шаг 3
-FB65DE: MOV A, @RW4+0x02               ; поле +2 записи
-FB65E1: извлечь бит 4; если != 1 -> выход      ; элемент не зарегистрирован
+FB65DA: MOVEA RW4, @RW0+0x0BBA         ; &table[id]     <<< base 0x0BBA, stride 3
+FB65DE: MOV A, @RW4+0x02               ; entry field +2
+FB65E1: extract bit 4; if != 1 -> exit          ; element not registered
 FB65F0: cond = @RW3+0x08
-FB65F3: ADDW A, 0x2888 ; MOV A,@A ; & 1        ; бит из таблицы 0x2888
-FB65FC: если 0 -> выход                         ; условие не выполнено
-FB660B: особые случаи для id 5, 0x16, 0x20
+FB65F3: ADDW A, 0x2888 ; MOV A,@A ; & 1         ; bit from table 0x2888
+FB65FC: if 0 -> exit                            ; condition not met
+FB660B: special cases for id 5, 0x16, 0x20
 ...     CALL 0xFB628B
 ```
 
-**Таблица элементов: `0x0BBA`, по 3 байта на элемент, индекс — номер.**
-Сходится с модулем `0xFB6DE7`: он чистил `0x0BC0`, `0x0BC3`, `0x0BC6`... а
-`0x0BBA + 3*2 = 0x0BC0`, то есть обнулял элементы с номерами 2, 3, 4 и далее.
-Бит 4 байта `+0x02` записи = «элемент зарегистрирован», без него показ не
-происходит.
+**Element table: `0x0BBA`, 3 bytes per element, indexed by ID.**
+This matches module `0xFB6DE7`: it cleared `0x0BC0`, `0x0BC3`, `0x0BC6`... and
+`0x0BBA + 3*2 = 0x0BC0`, meaning it zeroed elements numbered 2, 3, 4, and onward.
+Bit 4 of byte `+0x02` of an entry = "element registered"; without it, nothing is
+displayed.
 
-Второй фильтр — **битовая таблица условий по `0x2888`**, индексируемая
-третьим аргументом.
+The second filter is a **bit condition table at `0x2888`**, indexed by the
+third argument.
 
-### Каталог вызовов
+### Call catalog
 
-| Вызов | Элемент | Флаг | cond | Условие показа |
+| Call | Element | Flag | cond | Display condition |
 |---|---|---|---|---|
-| `FB7654` | `0x1E` (30) | 1 | `0x20` | `BBC [0x0C39]:4` + таймер B |
+| `FB7654` | `0x1E` (30) | 1 | `0x20` | `BBC [0x0C39]:4` + timer B |
 | `FB76A9` | `0x0D` (13) | 0 | `0x1D` | `BBC [0x0C31]:4` |
 | `FB76C0` | `0x19` (25) | 1 | `0x3B` | `BBC [0x0C39]:1` |
 | `FB76D7` | `0x0A` (10) | 0 | `0x27` | — |
@@ -1828,47 +1825,47 @@ FB660B: особые случаи для id 5, 0x16, 0x20
 | `FB7762` | `0x1A` (26) | 1 | `0x15` | `BBS [0x0BE6]:2` |
 | `FB7774` | `0x23` (35) | 1 | `0x19` | `BBC [0x0C3C]:0` |
 
-Номера элементов, реально используемые: `0x08, 0x0A, 0x0D, 0x12, 0x15,
-0x17, 0x18, 0x19, 0x1A, 0x1E, 0x23`. Пересекаются со списком очищаемых в
-`0xFB6DE7` (10, 18, 21, 23, 24, 26) — одна и та же таблица.
+Element IDs actually used: `0x08, 0x0A, 0x0D, 0x12, 0x15,
+0x17, 0x18, 0x19, 0x1A, 0x1E, 0x23`. They overlap with the list cleared in
+`0xFB6DE7` (10, 18, 21, 23, 24, 26) — the very same table.
 
-### ⚠️ Поправка к моей формулировке
+### ⚠️ Correction to my wording
 
-Я написал «элементы 0x1E/0x1F/0x20». **Это было неточно**: `0x1E` —
-действительно номер элемента, а `0x20` в том же вызове — третий аргумент
-(индекс условия), а не элемент. `0x1F` — номер элемента в вызове по
-`0xFB7633`, который не попал в мой набор достижимых адресов.
+I wrote "elements 0x1E/0x1F/0x20." **That was inaccurate**: `0x1E` really is
+an element ID, while `0x20` in the same call is the third argument
+(condition index), not an element. `0x1F` is an element ID in the call at
+`0xFB7633`, which did not fall into my set of reachable addresses.
 
-### Чего НЕ установлено
+### What has NOT been established
 
-Что каждый номер отображает визуально. Для этого нужно разбирать `0xFB628B`
-и то, как формируется содержимое элемента. Механизм при этом ясен целиком.
+What each ID displays visually. That requires analyzing `0xFB628B`
+and how element content is built. The mechanism itself is completely clear.
 
-### Ценность для побочной цели проекта
+### Value for the project's side goal
 
-Это и есть искомый механизм «показать произвольный элемент по номеру»:
-реестр элементов `0x0BBA` (3 байта на элемент, бит 4 поля +2 = включён),
-таблица условий `0x2888`, единая точка входа `0xFB65C7(id, flag, cond)`.
-Именно сюда имеет смысл смотреть при попытке вывести напряжение бортсети и
-температуру ОЖ в штатный слот.
+This is the sought-after mechanism for "show an arbitrary element by ID":
+element registry `0x0BBA` (3 bytes per element, bit 4 of field +2 = enabled),
+condition table `0x2888`, single entry point `0xFB65C7(id, flag, cond)`.
+This is the place to look when attempting to display on-board voltage and
+coolant temperature in a stock slot.
 
 
-## ★ Как формируется содержимое элемента: очередь сообщений (2026-08-04)
+## ★ How element content is built: the message queue (2026-08-04)
 
-### 0xFB628B — диспетчер содержимого
+### 0xFB628B — content dispatcher
 
-391 инструкция, вызывает **35** функций-отрисовщиков из семейства
-`0xFAE924 ... 0xFAF2D8` (тот же модуль, где живёт индикатор передачи).
-Большая цепочка проверок по номеру элемента и флагам состояния
-(`[0x0BB1]`, `[0x0C78]`, `[0x0C79]`, `[0x410E]`), каждая ветка вызывает
-свой отрисовщик.
+391 instructions; calls **35** renderer functions from the
+`0xFAE924 ... 0xFAF2D8` family (the same module where the gear indicator lives).
+A large chain of checks on the element ID and status flags
+(`[0x0BB1]`, `[0x0C78]`, `[0x0C79]`, `[0x410E]`), each branch calling
+its own renderer.
 
-### 0xFAF5A5 — упаковка дескриптора
+### 0xFAF5A5 — descriptor packing
 
-Принимает 4 аргумента и **пакует их в битовые поля** структуры на стеке:
+Takes 4 arguments and **packs them into bitfields** of a struct on the stack:
 
 ```
-FAF5A9: если arg1 == 0 -> выход
+FAF5A9: if arg1 == 0 -> exit
 FAF5AD: local[-5] = (local[-5] & 0xCF) | 0x10
 FAF5CF: local[-5] = (local[-5] & 0xF0) | (arg2 & 0x0F)
 FAF5DF: local[-4] = (local[-4] & 0xFC) | (arg3 & 0x03)
@@ -1876,868 +1873,878 @@ FAF5EF: arg4 << 14 ...
         -> CALLP [0xF9EDEE]
 ```
 
-То есть `0xFAF5A5(content_id, style4, mode2, flag)` собирает компактный
-дескриптор и отдаёт его дальше.
+So `0xFAF5A5(content_id, style4, mode2, flag)` assembles a compact
+descriptor and passes it along.
 
-### 0xF9EDEE — постановка в кольцевой буфер
+### 0xF9EDEE — enqueue into the ring buffer
 
 ```
-F9EDF2: AND CCR,0xBF          ; критическая секция
-F9EDF4: RW0 = [0x06CF]        ; голова
-F9EDF8: RW1 = голова + 1
-F9EDFB: RW4 = 0x2A (42)       ; размер кольца
-F9EE02: DIVW A,RW1            ; (голова+1) mod 42
-F9EE04: A = [0x06D0]          ; хвост
-F9EE09: BZ -> выход           ; кольцо заполнено — сообщение теряется
-F9EE19: [0x06CF] = новая голова
-F9EE1C: OR CCR,0x40           ; конец критической секции
-F9EE1E: голова << 3           ; смещение записи = индекс * 8
+F9EDF2: AND CCR,0xBF          ; critical section
+F9EDF4: RW0 = [0x06CF]        ; head
+F9EDF8: RW1 = head + 1
+F9EDFB: RW4 = 0x2A (42)       ; ring size
+F9EE02: DIVW A,RW1            ; (head+1) mod 42
+F9EE04: A = [0x06D0]          ; tail
+F9EE09: BZ -> exit            ; ring full — message is dropped
+F9EE19: [0x06CF] = new head
+F9EE1C: OR CCR,0x40           ; end critical section
+F9EE1E: head << 3             ; entry offset = index * 8
 ```
 
-**Кольцевой буфер на 42 записи по 8 байт**, голова `0x06CF`, хвост `0x06D0`.
-Потребитель — около `0xF9EAB0` (читает и продвигает хвост), сброс очереди —
-`0xF9EEE0`/`0xF9EEE3` (обнуляет оба индекса).
+**Ring buffer of 42 entries × 8 bytes**, head `0x06CF`, tail `0x06D0`.
+Consumer — around `0xF9EAB0` (reads and advances tail); queue reset —
+`0xF9EEE0`/`0xF9EEE3` (zeros both indices).
 
-### Полная цепочка формирования содержимого
+### Complete content-building chain
 
 ```
 show_element(id, flag, cond)                     0xFB65C7
-  реестр 0x0BBA[id], бит 4 поля +2 = зарегистрирован
-  таблица условий 0x2888[cond], бит 0
-    -> диспетчер                                 0xFB628B
-       -> один из ~35 отрисовщиков               0xFAE9xx..0xFAF2xx
-          -> упаковка дескриптора                0xFAF5A5(id, style, mode, flag)
-             -> постановка в очередь             0xF9EDEE
-                кольцо 42 x 8 байт, голова 0x06CF / хвост 0x06D0
-                   -> потребитель ~0xF9EAB0 -> собственно вывод
+  registry 0x0BBA[id], bit 4 of field +2 = registered
+  condition table 0x2888[cond], bit 0
+    -> dispatcher                                0xFB628B
+       -> one of ~35 renderers                   0xFAE9xx..0xFAF2xx
+          -> descriptor packing                  0xFAF5A5(id, style, mode, flag)
+             -> enqueue                          0xF9EDEE
+                ring 42 x 8 bytes, head 0x06CF / tail 0x06D0
+                   -> consumer ~0xF9EAB0 -> actual output
 ```
 
-### Ценность для побочной цели
+### Value for the side goal
 
-Архитектура оказалась **очередью сообщений**, а не прямой записью в
-видеопамять. Это принципиально: чтобы вывести своё значение, не нужно
-трогать растр — достаточно поставить дескриптор в кольцо. Точки входа:
-`0xFAF5A5` (упаковка) и `0xF9EDEE` (постановка). Ограничение — кольцо
-на 42 записи, при переполнении сообщение молча теряется.
+The architecture turned out to be a **message queue**, not direct writes to
+video memory. This is fundamental: to display a custom value, there is no need
+to touch the raster — it is enough to push a descriptor into the ring. Entry points:
+`0xFAF5A5` (packing) and `0xF9EDEE` (enqueue). Limitation — the ring holds
+42 entries; on overflow a message is silently dropped.
 
-### Чего НЕ установлено
+### What has NOT been established
 
-Смысл конкретных `content_id` (например `0xCF` из вызова по `0xFB62D0`) и
-формат 8-байтовой записи очереди. Для этого надо разбирать потребителя
-около `0xF9EAB0`.
+The meaning of specific `content_id` values (for example `0xCF` from the call at `0xFB62D0`) and
+the format of the 8-byte queue entry. That requires analyzing the consumer
+around `0xF9EAB0`.
 
 
-## ★ Формат 8-байтовой записи очереди и потребитель (2026-08-04)
+## ★ Format of the 8-byte queue entry and the consumer (2026-08-04)
 
-### Кольцевой буфер
+### Ring buffer
 
-| Что | Адрес |
+| What | Address |
 |---|---|
-| база буфера | **`0x057C`** (`ADDW A, 0x057C` в `0xF9EE22`) |
-| размер | 42 записи x 8 байт = 336 байт (`0x057C..0x06CB`) |
-| голова (производитель) | `0x06CF` |
-| хвост (потребитель) | `0x06D0` |
+| buffer base | **`0x057C`** (`ADDW A, 0x057C` at `0xF9EE22`) |
+| size | 42 entries x 8 bytes = 336 bytes (`0x057C..0x06CB`) |
+| head (producer) | `0x06CF` |
+| tail (consumer) | `0x06D0` |
 
-Производитель копирует запись целиком: `RW0=8 ; MOVSI` из структуры,
-собранной вызывающим. То есть **формат записи = структура, которую строит
+The producer copies the entire entry: `RW0=8 ; MOVSI` from the struct
+built by the caller. So the **entry format = the struct constructed by
 `0xFAF5A5`**.
 
-### Формат записи (8 байт)
+### Entry format (8 bytes)
 
-| Смещение | Размер | Содержимое |
+| Offset | Size | Contents |
 |---|---|---|
-| +0 | 2 | **`content_id`** (16 бит, arg1) |
+| +0 | 2 | **`content_id`** (16 bits, arg1) |
 | +2 | 1 | 0 |
-| +3 | 1 | биты 7-6 = arg4, биты 5-4 = `01`, биты 3-0 = arg2 (стиль) |
-| +4 | 1 | биты 1-0 = arg3 (режим) |
+| +3 | 1 | bits 7-6 = arg4, bits 5-4 = `01`, bits 3-0 = arg2 (style) |
+| +4 | 1 | bits 1-0 = arg3 (mode) |
 | +5..+7 | 3 | 0 |
 
-Как собирается байт +3 (`0xFAF5A5`):
+How byte +3 is assembled (`0xFAF5A5`):
 ```
-FAF5AD: (x & 0xCF) | 0x10          ; биты 5-4 := 01
-FAF5CF: (x & 0xF0) | (arg2 & 0x0F) ; биты 3-0 := arg2
+FAF5AD: (x & 0xCF) | 0x10          ; bits 5-4 := 01
+FAF5CF: (x & 0xF0) | (arg2 & 0x0F) ; bits 3-0 := arg2
 FAF5EF: arg4 << 14, SWAP, ZEXT     ; (arg4 & 3) << 6
-FAF5FC: (x & 0x3F) | ...           ; биты 7-6 := arg4
+FAF5FC: (x & 0x3F) | ...           ; bits 7-6 := arg4
 ```
 
-Байт +4: `FAF5DF: (x & 0xFC) | (arg3 & 0x03)`.
-Байты +2, +5..+7 обнуляются (`FAF5B8`, `FAF5C1`).
+Byte +4: `FAF5DF: (x & 0xFC) | (arg3 & 0x03)`.
+Bytes +2, +5..+7 are zeroed (`FAF5B8`, `FAF5C1`).
 
-### Потребитель
+### Consumer
 
-Читает запись по указателю `RW1` и раздаёт в отрисовщики:
+Reads the entry via pointer `RW1` and dispatches to the renderers:
 
 ```
 F9EA9D: MOVW A, @DTB:RW1       ; +0 = content_id
-F9EA95: MOV  A, @RW1+0x04 ; &3 ; +4 = режим (2 бита)
-F9EAA0: CALLP [0xFD7530]       ; отрисовщик, вариант 1
-   или
-F9EAAB: CALLP [0xFD75B0]       ; отрисовщик, вариант 2
-F9EAB0: [0x06D0] = ([0x06D0]+1) mod 42   ; продвинуть хвост
+F9EA95: MOV  A, @RW1+0x04 ; &3 ; +4 = mode (2 bits)
+F9EAA0: CALLP [0xFD7530]       ; renderer, variant 1
+   or
+F9EAAB: CALLP [0xFD75B0]       ; renderer, variant 2
+F9EAB0: [0x06D0] = ([0x06D0]+1) mod 42   ; advance tail
 ```
 
-Конечные отрисовщики — **`0xFD7530`** и **`0xFD75B0`**.
+The final renderers are **`0xFD7530`** and **`0xFD75B0`**.
 
-### Итог: полный путь от «показать элемент» до пикселей
+### Summary: full path from "show element" to pixels
 
 ```
 show_element(id, flag, cond)               0xFB65C7
-  реестр 0x0BBA[id] (бит 4 поля +2), условия 0x2888[cond]
-    -> диспетчер                           0xFB628B  (35 отрисовщиков)
-       -> упаковка дескриптора             0xFAF5A5(content_id, style, mode, flag)
-          -> постановка в кольцо           0xF9EDEE
-             буфер 0x057C, 42 x 8 байт, голова 0x06CF / хвост 0x06D0
-                -> потребитель             ~0xF9EAB0
-                   -> отрисовщики          0xFD7530 / 0xFD75B0
+  registry 0x0BBA[id] (bit 4 of field +2), conditions 0x2888[cond]
+    -> dispatcher                          0xFB628B  (35 renderers)
+       -> descriptor packing               0xFAF5A5(content_id, style, mode, flag)
+          -> enqueue into ring             0xF9EDEE
+             buffer 0x057C, 42 x 8 bytes, head 0x06CF / tail 0x06D0
+                -> consumer                ~0xF9EAB0
+                   -> renderers            0xFD7530 / 0xFD75B0
 ```
 
-### Чего НЕ установлено
+### What has NOT been established
 
-Смысл конкретных значений `content_id` (что именно рисует, например, `0xCF`)
-и как отрисовщики `0xFD7530`/`0xFD75B0` превращают его в изображение —
-это следующий уровень, отдельная работа.
+The meaning of specific `content_id` values (what exactly, for example, `0xCF` draws)
+and how renderers `0xFD7530`/`0xFD75B0` turn it into an image —
+that is the next level, separate work.
 
 
-## Изучены 11 статей drive2.ru "Кодирование со смыслом" (2026-08-04)
+## Studied 11 drive2.ru articles "Coding with Meaning" (2026-08-04)
 
-Последовательная серия (части 1-11) про кодирование BMW E60/E63/E89.
-Большая часть — общая теория (структура FA/VO, идентификаторы, SSD-файлы
-для виртуальной симуляции), напрямую про KOMBI E90/E9x или рамку почти
-ничего. Но три части дают конкретные, применимые к проекту техники.
+A sequential series (parts 1-11) on coding BMW E60/E63/E89.
+Most of it is general theory (FA/VO structure, identifiers, SSD files
+for virtual simulation), with almost nothing directly about the E90/E9x
+KOMBI or the bezel. However, three parts provide concrete techniques
+applicable to the project.
 
-### Часть 6 (l/9267919) — ПРЯМОЙ ПРЕЦЕДЕНТ для побочной цели проекта
+### Part 6 (l/9267919) — DIRECT PRECEDENT for the project's secondary goal
 
-Автор перепрошивает **индикатор расхода топлива (KVA) под температуру
-масла** правкой NETTODAT — то есть ровно тот приём, который нужен для
-вольтметра и температуры ОЖ.
+The author reflashes the **fuel consumption gauge (KVA) to show oil
+temperature** by editing NETTODAT — which is the exact technique needed
+for the voltmeter and coolant temperature.
 
-- Блок по адресу `0x3105`, 18 (0x18) байт: байт 0 — контрольная сумма,
-  байт 1 — начальное положение стрелки, байт 2 — коэффициент торможения,
-  байты 3-12 — пять 16-битных точек диапазона входа, байты 13-22 — точки
-  управления шаговым мотором, байт 23 — конфигурационные биты.
-- **Бит 0 байта 23 — переключатель функции стрелки**: `0` = экономайзер
-  (расход), `1` = температура масла. Смена байта `0x6E` → `0x6F`
-  переключает назначение стрелки целиком.
-- Точки диапазона в little-endian, с offset: `76 00 94 00 A8 00 BC 00 DA 00`
-  → 118/148/168/188/218, минус смещение 48 → 70-170°C.
-- Инструмент: Tool32 + `codierdaten_lesen` + `KOMB60.PRG` (E60/E63; у нас
-  для E89 — `KOMB87.PRG`, тот же класс инструментов).
+- Block at address `0x3105`, 18 (0x18) bytes: byte 0 — checksum,
+  byte 1 — initial needle position, byte 2 — damping factor,
+  bytes 3-12 — five 16-bit input range points, bytes 13-22 — stepper
+  motor control points, byte 23 — configuration bits.
+- **Bit 0 of byte 23 — needle function switch**: `0` = economizer
+  (fuel consumption), `1` = oil temperature. Changing the byte `0x6E` →
+  `0x6F` switches the entire needle assignment.
+- Range points in little-endian, with offset: `76 00 94 00 A8 00 BC 00 DA 00`
+  → 118/148/168/188/218, minus offset 48 → 70-170°C.
+- Tooling: Tool32 + `codierdaten_lesen` + `KOMB60.PRG` (E60/E63; on our
+  E89 we use `KOMB87.PRG`, the same class of tool).
 
-**Вывод: у BMW есть штатный механизм «одна и та же стрелка/индикатор,
-разное физическое значение», управляемый одним конфигурационным битом.**
-Прямая аналогия для проекта: не обязательно City рисовать новый элемент —
-можно поискать, нет ли уже готового переключателя назначения у одной из
-существующих стрелок/цифровых полей.
+**Conclusion: BMW has a built-in "same needle/indicator, different
+physical quantity" mechanism controlled by a single configuration bit.**
+Direct analogy for the project: you don't necessarily have to draw a new
+element — you can check whether one of the existing needles/numeric
+fields already has an assignment switch.
 
-### Часть 7 (l/9423788) — карта блоков адресного семейства 0x31xx
+### Part 7 (l/9423788) — block map of the 0x31xx address family
 
 ```
-0x3100  спидометр
-0x3101  слайдер круиз-контроля
-0x3102  указатель топлива
-0x3103  тахометр
-0x3105  KVA / температура масла (см. часть 6)
+0x3100  speedometer
+0x3101  cruise control slider
+0x3102  fuel gauge
+0x3103  tachometer
+0x3105  KVA / oil temperature (see part 6)
 ```
 
-**Совпадает с семейством адресов в наших собственных трассах** —
-`00300000`, `00300100` и т.д. в блоке `Steuerung_Anzeige_1`/`Check-Control`
-это другой SGBD (KOMBI PL2, не KOMB60), но общий принцип адресации
-«стрелка/элемент = блок по фиксированному смещению» подтверждён на другом
-семействе кластеров.
+**Matches the address family in our own traces** —
+`00300000`, `00300100`, etc. in the `Steuerung_Anzeige_1`/`Check-Control`
+block is a different SGBD (KOMBI PL2, not KOMB60), but the general
+addressing principle of "needle/element = block at a fixed offset" is
+confirmed on another cluster family.
 
-### Часть 11 (l/487094372416880761) — КЛЮЧЕВАЯ ТЕХНИКА: раскрытие скрытых параметров
+### Part 11 (l/487094372416880761) — KEY TECHNIQUE: exposing hidden parameters
 
-Автор находит **недокументированный, но реально используемый байт**
-(`00380017h`, значение `9Dh`) в разделе, помеченном как `UNBELEGT`
-(«не занято»), и **добавляет для него собственное имя параметра**
-(`AC_EC_SPANNUNG`) в словари FSW/PSW плюс запись в `.Cxx`-индекс — после
-чего NCS Expert начинает показывать и позволяет менять его как обычный
-параметр кодирования.
+The author finds an **undocumented but actually used byte**
+(`00380017h`, value `9Dh`) in a section marked `UNBELEGT`
+("unassigned"), and **adds a custom parameter name for it**
+(`AC_EC_SPANNUNG`) to the FSW/PSW dictionaries plus an entry in the
+`.Cxx` index — after which NCS Expert begins displaying it and lets you
+change it like a normal coding parameter.
 
-Критерий отличия «действительно неиспользуемое» от «скрытое, но реальное»:
-**«действительно неиспользуемые участки как правило содержат значения
-типа FFh»**. Ненулевой/неFF байт в области `UNBELEGT` — кандидат на
-скрытый параметр.
+Criterion for distinguishing "truly unused" from "hidden, but real":
+**"truly unused regions typically contain values like FFh"**. A
+non-zero/non-FF byte in an `UNBELEGT` region is a candidate hidden
+parameter.
 
-**Прямая применимость к проекту:**
-1. Наше найденное недокументированное поле — `0x1D2` байт 1 биты 0-1
-   (читают только приборки DKG) — можно **формально зарегистрировать**
-   этой же техникой: дать имя в SWTFSW/SWTPSW и добавить запись в
-   `KMBI_PL2.C08`, после чего оно станет видимым и редактируемым в
-   NCS Expert как обычный параметр, а не только как байт в NETTODAT.
-2. Тот же приём годится для поиска **других** скрытых параметров в блоках
-   KOMBI PL2 — искать в областях `UNBELEGT`/зарезервированных байты,
-   отличные от `FF`, по той же эвристике.
-3. Подтверждает независимо формат `PARZUWEISUNG_FSW`
-   (`BLOCKNR×100h + WORTADR`, `MASKE`), который мы уже вывели ранее через
-   BimmerDaten — совпадение двух независимых источников.
+**Direct applicability to the project:**
+1. The undocumented field we found — `0x1D2` byte 1 bits 0-1
+   (read only by DKG clusters) — can be **formally registered** using
+   this exact technique: give it a name in SWTFSW/SWTPSW and add an entry
+   to `KMBI_PL2.C08`, after which it becomes visible and editable in
+   NCS Expert as a regular parameter, not just as a byte in NETTODAT.
+2. The same technique works for finding **other** hidden parameters in
+   KOMBI PL2 blocks — look for bytes other than `FF` in
+   `UNBELEGT`/reserved regions using the same heuristic.
+3. Independently confirms the `PARZUWEISUNG_FSW` format
+   (`BLOCKNR×100h + WORTADR`, `MASKE`), which we already derived earlier
+   via BimmerDaten — agreement across two independent sources.
 
-### Прочие части (1-5, 8-10) — общая теория, напрямую не применимо
+### Other parts (1-5, 8-10) — general theory, not directly applicable
 
-Части 1-3: структура FA/VO, идентификаторы, редактирование NETTODAT
-вручную (общие принципы, уже применённые в проекте).
-Часть 4: правка кодирования KOMBI E60 напрямую через Tool32 (адрес
-`00310100h`) в обход стандартных ограничений NCS — тот же класс приёма,
-что мы использовали для чтения `KMBI_PL2`, но для E60/E63, не для нашего
-E89-семейства.
-Часть 5: автоматизация контрольных сумм при кодировании через NETTODAT —
-полезно знать при практической правке (не нужно вручную считать XOR).
-Часть 8-10: SSD-файлы для симуляции без машины, идентификаторы
-кодировочных индексов (CI), структура SWT-словарей — фоновая теория,
-подтверждает уже сделанный разбор, но нового практического пути не даёт.
+Parts 1-3: FA/VO structure, identifiers, manual NETTODAT editing
+(general principles already applied in the project).
+Part 4: editing KOMBI E60 coding directly via Tool32 (address
+`00310100h`) bypassing standard NCS restrictions — the same class of
+technique we used to read `KMBI_PL2`, but for E60/E63 rather than our
+E89 family.
+Part 5: automating checksums when coding via NETTODAT — useful to know
+during practical edits (no need to compute XOR manually).
+Parts 8-10: SSD files for off-car simulation, coding index (CI)
+identifiers, SWT dictionary structure — background theory confirming the
+analysis already done, without offering a new practical path.
 
-### Итог
+### Summary
 
-Самое ценное — часть 6 (прецедент переключения назначения стрелки) и
-часть 11 (техника раскрытия/регистрации скрытых параметров). Обе прямо
-применимы к следующему шагу проекта: искать в области `KMBI_PL2`
-недокументированные ненулевые байты как кандидатов на скрытые параметры
-(в том числе, возможно, уже существующий переключатель «показывать
-напряжение бортсети» или «температуру ОЖ» на одном из цифровых полей,
-а не только на стрелках).
+The most valuable parts are part 6 (precedent for switching needle
+assignment) and part 11 (technique for exposing/registering hidden
+parameters). Both apply directly to the next step of the project:
+searching the `KMBI_PL2` region for undocumented non-zero bytes as
+candidates for hidden parameters (including, possibly, an already
+existing switch to "show system voltage" or "coolant temperature" on
+one of the digital fields, not only on the needles).
 
 
-## Поиск не-FF байт в непокрытых областях KMBI_PL2.C08 (2026-08-04)
+## Search for non-FF bytes in uncovered regions of KMBI_PL2.C08 (2026-08-04)
 
-Прямой список записей `UNBELEGT1`/`UNBELEGT2` в бинарнике не найден — эти
-имена встречаются один раз, как часть общего шаблона-схемы формата `.Cxx`
-(вместе с `CODIERDATENBLOCK`, `KENNUNG_K` и т.д.), присутствующего в каждом
-индексе KOMBI PL2, а не как список реально зарезервированных адресов для
-конкретно этого. Реальных записей такого типа для нашего индекса нет.
+No direct list of `UNBELEGT1`/`UNBELEGT2` entries was found in the
+binary — those names appear once, as part of the generic `.Cxx` format
+schema template (along with `CODIERDATENBLOCK`, `KENNUNG_K`, etc.)
+present in every KOMBI PL2 index, rather than as a list of actually
+reserved addresses for this specific one. There are no real entries of
+that type for our index.
 
-Пошёл практическим путём той же сути: нашёл байты блоков трассы, **не
-покрытые ни одним именованным параметром** из `KMBI_PL2.C08` (329
-параметров всего), и проверил их на не-`FF`. 76 позиций из 297 байт
-оказались непокрытыми и ненулевыми/не-FF. **Большинство — не скрытые
-параметры**, и это важно не перепутать:
+Took a practical path to the same end: found the trace block bytes
+**not covered by any named parameter** in `KMBI_PL2.C08` (329 parameters
+total) and checked them for non-`FF` values. 76 positions out of 297
+bytes turned out to be uncovered and non-zero/non-FF. **Most are not
+hidden parameters**, and it is important not to confuse them:
 
-### Категория 1: вероятно табличные/массивные данные, а не отдельные параметры
+### Category 1: likely table/array data, not individual parameters
 
-`WEG` (байты 2,4,6,8), `Tank_Prozess` (байты 10-18), `Tank_Input` (байты
-10-28) имеют параметры в C08 (5, 11, 7 соответственно), но те покрывают
-только часть блока — остальное выглядит как непрерывные осмысленные числа
-(`2C 3A 40 46 18 29 31 37` в Tank_Prozess), похожие на массив точек
-диапазона из статьи drive2 (часть 6/7 — пять 16-битных точек стрелки
-топлива). Простой построчный парсер BimmerDaten разбирает только
-однобайтовые битовые параметры, а такие массивы как единый именованный
-параметр не извлекает. **Это не значит, что параметра нет** — скорее всего
-он есть, просто типа "массив", который наш парсер не декодирует.
-`CHECKCONTROL_ALIVE` байты 9,10 (`0x00` в обеих трассах) — похоже на
-настоящий отступ/резерв.
+`WEG` (bytes 2,4,6,8), `Tank_Prozess` (bytes 10-18), and `Tank_Input`
+(bytes 10-28) do have parameters in C08 (5, 11, and 7 respectively),
+but those cover only part of each block — the rest looks like
+continuous meaningful numbers (`2C 3A 40 46 18 29 31 37` in
+Tank_Prozess), similar to the range-point array from the drive2 article
+(parts 6/7 — five 16-bit points for the fuel needle). The simple
+line-by-line BimmerDaten parser only decodes single-byte bit parameters
+and does not extract such arrays as a single named parameter. **This
+does not mean no parameter exists** — it most likely exists as an
+"array" type that our parser does not decode.
+`CHECKCONTROL_ALIVE` bytes 9,10 (`0x00` in both traces) — looks like
+genuine padding/reserved space.
 
-### Категория 2: настоящие кандидаты — изолированные непомеченные биты внутри иначе закодированных байт
+### Category 2: real candidates — isolated unlabeled bits inside otherwise coded bytes
 
-| Блок | Байт | Покрыто маской | Свободно | Значение (box=nobox) |
+| Block | Byte | Covered by mask | Free | Value (box=nobox) |
 |---|---|---|---|---|
-| **Steuerung_Anzeige_1** | **17** | ничем (0 параметров) | весь байт | **`0x0F`** — целый неименованный байт в блоке "управление отображением" |
-| Ausstattung_PL2 | 10 | `0x3F` (FLA_VERBAUT и др.) | `0xC0` (биты 6-7) | `0b11` |
-| ACC | 5 | `0x4F` (TEMPOMAT_SETZ_ANZ_DAUER + ещё один) | `0xB0` (биты 4,5,7) | `0b1011` в старшем ниббле |
-| Check-Control | 63 | `0x01` | `0xFE` (биты 1-7) | `0x00` |
+| **Steuerung_Anzeige_1** | **17** | none (0 parameters) | entire byte | **`0x0F`** — an entire unnamed byte in the "display control" block |
+| Ausstattung_PL2 | 10 | `0x3F` (FLA_VERBAUT, etc.) | `0xC0` (bits 6-7) | `0b11` |
+| ACC | 5 | `0x4F` (TEMPOMAT_SETZ_ANZ_DAUER + one more) | `0xB0` (bits 4,5,7) | `0b1011` in upper nibble |
+| Check-Control | 63 | `0x01` | `0xFE` (bits 1-7) | `0x00` |
 
-**Самый сильный кандидат — `Steuerung_Anzeige_1` байт 17.** Это блок
-"управление отображением" (35 именованных параметров в остальных 17
-байтах), но байт 17 не покрыт вообще ни одним из них, при этом содержит
-не-FF значение `0x0F`, одинаковое на обеих приборках. По критерию из
-статьи drive2 (часть 11): «действительно неиспользуемые участки как
-правило содержат FF» — этот байт под критерий не подходит, значит это
-кандидат на нераскрытый параметр именно в том смысле, что описан в статье.
+**The strongest candidate is `Steuerung_Anzeige_1` byte 17.** This is
+the "display control" block (35 named parameters across the other 17
+bytes), yet byte 17 is not covered by any of them while holding the
+non-FF value `0x0F`, identical on both clusters. By the criterion from
+the drive2 article (part 11): "truly unused regions typically contain
+FF" — this byte does not match that criterion, making it a candidate
+for an undisclosed parameter in the exact sense described in the article.
 
-### ⚠️ Важная оговорка
+### ⚠️ Important caveat
 
-Ни один из кандидатов не выглядит по названию блока связанным с
-напряжением бортсети или температурой ОЖ — среди имён нет ничего похожего.
-Значения `0x0F`/`0b11`/`0b1011` могут быть чем угодно: технологическим
-полем производителя, версией, зарезервированным под будущее применение, а
-не «включателем нужной функции». Оба кандидата дают **одинаковое** значение
-на обеих приборках — значит проверить гипотезу о смысле байта переключением
-значения (как в статье, часть 11: добавить имя в SWTFSW и в C08, задать
-`wert_02`, перекодировать и посмотреть, что изменится) можно только на
-практике, экспериментально, на своей машине.
+None of the candidates appear, by block name, to be related to system
+voltage or coolant temperature — there is nothing similar among the
+names. The values `0x0F`/`0b11`/`0b1011` could be anything: a
+manufacturer engineering field, a version, reserved for future use,
+rather than an "enabler for the desired feature." Both candidates yield
+the **same** value on both clusters — so testing the hypothesis about
+a byte's meaning by toggling its value (as in the article, part 11: add
+a name in SWTFSW and in C08, set `wert_02`, recode, and observe what
+changes) can only be done in practice, experimentally, on your own car.
 
-### Как это использовать дальше (если решите пробовать)
+### How to proceed with this (if you decide to try it)
 
-Техника из статьи drive2 часть 11 применяется так:
-1. Добавить в `SWTFSW03.dat` новую пару KEYID→имя (например
+The technique from drive2 article part 11 is applied as follows:
+1. Add a new KEYID→name pair to `SWTFSW03.dat` (for example,
    `SA_TEST_BYTE17`).
-2. Добавить в `KMBI_PL2.C08` запись `PARZUWEISUNG_FSW` с адресом
-   `Steuerung_Anzeige_1` байт 17, маска `0xFF`, и в `SWTPSW03.dat` —
-   значения `wert_01`(0x0F, текущее)/`wert_02`(другое, для теста).
-3. Перекодировать через NCS Expert на **своей** приборке (не на боевой
-   без бэкапа) и посмотреть, что изменится на экране/в поведении.
+2. Add a `PARZUWEISUNG_FSW` entry to `KMBI_PL2.C08` pointing at
+   `Steuerung_Anzeige_1` byte 17, mask `0xFF`, and in `SWTPSW03.dat` —
+   values `wert_01`(0x0F, current)/`wert_02`(another value, for testing).
+3. Recode via NCS Expert on **your own** cluster (not on a production
+   unit without a backup) and observe what changes on screen or in
+   behavior.
 
-Это первый шаг проверки для эксперимента, а не гарантия, что байт 17 как-то
-связан с целью проекта (вольтметр/температура ОЖ). Значимость подтвердится
-только опытным путём.
+This is a first verification step for an experiment, not a guarantee
+that byte 17 is related to the project goal (voltmeter/coolant temp).
+Significance can only be confirmed experimentally.
 
 
-## ★ 0xFD7530 и 0xFD75B0 разобраны: два разных механизма отрисовки (2026-08-04)
+## ★ 0xFD7530 and 0xFD75B0 analyzed: two different rendering mechanisms (2026-08-04)
 
-Оба принимают `content_id` (первое поле записи очереди, `@RW3+0x06`) и
-представляют собой **два независимых пути** от `content_id` до вызова
-конечного «покрасочного» примитива. Общая деталь: и там, и там встречается
-идиома `LSLW,#0x0E; LSRW,#0x0F` — выделение **бита 1** байта.
+Both take `content_id` (the first field of a queue entry, `@RW3+0x06`)
+and represent **two independent paths** from `content_id` to calling
+the final "painting" primitive. A shared detail: both contain the idiom
+`LSLW,#0x0E; LSRW,#0x0F` — extracting **bit 1** of a byte.
 
-### 0xFD7530 — путь через прямую таблицу дескрипторов
-
-```
-FD7534: id = запись+0x06
-FD7537: если [0x4642]==0 -> выход              ; общий флаг "подсистема готова"
-FD753C: если id==0 -> выход
-FD7540: RL2 = CALLP [0xF9EF7C](id)             ; дескриптор = &0xF825B2 + id*8
-FD754D: flag = @RL2+0x07, бит 1
-FD7559: CALL 0xFD421A(flag)                    ; если flag==1: проверить
-                                                ;   IO[0xD5] бит1 (банк ADB) —
-                                                ;   похоже на "готовность
-                                                ;   периферии/шрифта"
-FD755E: если проверка не прошла -> выход
-FD7562: limit = CALLP [0xF9E892](id)           ; таблица 0xF81A72[id]:
-                                                ;   0xFFFF если id>=0x2D0
-                                                ;   или запись в таблице != 0
-FD7568: если limit >= 0x1E0 (480) -> A=1, иначе бит-тест по
-FD757C:   битовой карте 0x464F[limit>>3], бит (limit&7)
-FD7599: если условие не выполнено -> выход
-FD75A7: CALL 0xFD4DDF(id, arg+0x08, arg+0x0C, arg+0x0A)   ; <<< ФИНАЛЬНЫЙ ВЫЗОВ
-```
-
-**`0xF825B2`** — статическая таблица дескрипторов «на каждый `content_id`
-своя запись 8 байт» (индекс `id*8`), похоже, ресурсы/шрифт/метаданные типа
-содержимого. **`0x464F`** — битовая карта разрешённых `content_id` (или их
-производных, `limit`), до 480 позиций (60 байт).
-
-### 0xFD75B0 — путь через пул слотов отображения
-
-Другая архитектура: не статическая таблица по `id`, а **пул из активных
-"слотов"** — таблица `0x43BC`, запись 10 байт, слово `+0x00` = какой
-`content_id` сейчас занимает слот, байт `+0x09` бит 1 = флаг "активен".
+### 0xFD7530 — path via direct descriptor table
 
 ```
-FD6042: линейный перебор слотов через итератор FD49CD/FD4B26(1,4,1),
-        сравнение table[слот].content_id == искомый id -> вернуть индекс
-        слота или 0xFF, если не найден
-FD75B0: слот = FD6042(id)
-  если слот не найден (0xFF):
-    CALL 0xFD49CD(2,4,1)        ; попытка занять новый слот итератором
-  иначе:
-    подтвердить, что table[слот].id == id (могли переиспользовать)
-    очистить флаг активности (AND ...,0xFD -- сброс бита 1)
-    CALL 0xFD514C(слот, id)     ; <<< ФИНАЛЬНЫЙ ВЫЗОВ — отрисовать в слот
-    если слот занят другим id -> освободить старый (0xFD4B26) и
-    попробовать снова, до 0xFF
+FD7534: id = entry+0x06
+FD7537: if [0x4642]==0 -> return                ; global "subsystem ready" flag
+FD753C: if id==0 -> return
+FD7540: RL2 = CALLP [0xF9EF7C](id)              ; descriptor = &0xF825B2 + id*8
+FD754D: flag = @RL2+0x07, bit 1
+FD7559: CALL 0xFD421A(flag)                     ; if flag==1: check
+                                                ;   IO[0xD5] bit1 (ADB bank) —
+                                                ;   looks like "peripheral/font
+                                                ;   ready"
+FD755E: if check failed -> return
+FD7562: limit = CALLP [0xF9E892](id)            ; table 0xF81A72[id]:
+                                                ;   0xFFFF if id>=0x2D0
+                                                ;   or table entry != 0
+FD7568: if limit >= 0x1E0 (480) -> A=1, else bit-test in
+FD757C:   bitmap 0x464F[limit>>3], bit (limit&7)
+FD7599: if condition not met -> return
+FD75A7: CALL 0xFD4DDF(id, arg+0x08, arg+0x0C, arg+0x0A)   ; <<< FINAL CALL
 ```
 
-Это классический **менеджер пула отображаемых элементов**: у экрана
-ограниченное число одновременно активных "слотов" (похоже, строк/ячеек
-дисплея), `content_id` привязывается к слоту динамически, старые
-вытесняются при нехватке места.
+**`0xF825B2`** — static descriptor table with "one 8-byte entry per
+`content_id`" (index `id*8`), seemingly resources/font/metadata for the
+content type. **`0x464F`** — bitmap of permitted `content_id`s (or
+their derived values, `limit`), up to 480 positions (60 bytes).
 
-### Итог: два стиля рендеринга
+### 0xFD75B0 — path via display slot pool
+
+A different architecture: not a static table indexed by `id`, but a
+**pool of active "slots"** — table `0x43BC`, 10-byte entries, word
+`+0x00` = which `content_id` currently occupies the slot, byte `+0x09`
+bit 1 = "active" flag.
+
+```
+FD6042: linear scan of slots via iterator FD49CD/FD4B26(1,4,1),
+        compare table[slot].content_id == target id -> return slot
+        index or 0xFF if not found
+FD75B0: slot = FD6042(id)
+  if slot not found (0xFF):
+    CALL 0xFD49CD(2,4,1)        ; try to allocate a new slot via iterator
+  else:
+    confirm table[slot].id == id (could have been reused)
+    clear active flag (AND ...,0xFD -- clear bit 1)
+    CALL 0xFD514C(slot, id)     ; <<< FINAL CALL — render into slot
+    if slot occupied by another id -> free old (0xFD4B26) and
+    retry, up to 0xFF
+```
+
+This is a classic **display element pool manager**: the screen has a
+limited number of simultaneously active "slots" (likely display
+rows/cells), `content_id` is bound to a slot dynamically, and older
+ones are evicted when space runs out.
+
+### Summary: two rendering styles
 
 | | `0xFD7530` | `0xFD75B0` |
 |---|---|---|
-| Таблица | `0xF825B2`, статическая, 8 Б/запись, индекс = `id` напрямую | `0x43BC`, пул слотов, 10 Б/запись, `id` ищется/назначается динамически |
-| Проверка допустимости | битовая карта `0x464F` + готовность IO | занятость слота |
-| Финальный вызов | `0xFD4DDF(id, x, y, ...)` | `0xFD514C(слот, id)` |
+| Table | `0xF825B2`, static, 8 B/entry, index = `id` directly | `0x43BC`, slot pool, 10 B/entry, `id` searched/assigned dynamically |
+| Validity check | bitmap `0x464F` + IO readiness | slot occupancy |
+| Final call | `0xFD4DDF(id, x, y, ...)` | `0xFD514C(slot, id)` |
 
-Вероятная причина разделения: `0xFD7530` — для содержимого с фиксированной
-позицией на экране (id однозначно определяет место, таблица статична);
-`0xFD75B0` — для содержимого, которое конкурирует за ограниченное число
-одинаковых по формату мест (например, строк списка/очереди сообщений
-Check-Control, а не постоянных полей типа спидометра).
+Likely reason for the split: `0xFD7530` is for content with a fixed
+screen position (id uniquely determines placement, static table);
+`0xFD75B0` is for content competing for a limited number of identically
+formatted spots (e.g., list rows/Check-Control message queue, rather
+than permanent fields like the speedometer).
 
-### Граница разбора — намеренно остановлено здесь
+### Analysis boundary — intentionally stopped here
 
-`0xFD4DDF`, `0xFD514C`, `0xFD49CD`, `0xFD4B26` (сами примитивы отрисовки и
-итератор пула) **не дизассемблированы**. Это следующий уровень — переход
-от «диспетчеризации содержимого» к собственно записи пикселей/сегментов.
-На данный момент установлено достаточно для практической цели: чтобы
-вывести число на экран, нужно либо (а) получить `content_id`, для которого
-уже существует запись в `0xF825B2` и бит разрешён в `0x464F`, либо
-(б) пройти через менеджер слотов `0x43BC`. Оба пути гарантированно
-проверены на не-мусорность: цепочка проверок (готовность, битовые карты,
-занятость слота) — это защита от рисования несуществующего контента, а не
-что-то, что можно обойти без понимания.
+`0xFD4DDF`, `0xFD514C`, `0xFD49CD`, `0xFD4B26` (the drawing primitives
+themselves and the pool iterator) are **not disassembled**. That is the
+next layer down — transitioning from "content dispatch" to actually
+writing pixels/segments. At this point enough is established for the
+practical goal: to put a number on screen, you must either (a) obtain a
+`content_id` that already has an entry in `0xF825B2` and its bit
+enabled in `0x464F`, or (b) go through the `0x43BC` slot manager. Both
+paths are guaranteed to be checked against garbage: the chain of checks
+(readiness, bitmaps, slot occupancy) protects against rendering
+non-existent content, not something you can bypass without understanding.
 
 
-## ★ 0xFD4DDF и 0xFD514C разобраны: дошли до генерик-слоя (2026-08-04)
+## ★ 0xFD4DDF and 0xFD514C analyzed: reached the generic layer (2026-08-04)
 
-### 0xFD4DDF — диспетчер двухстрочного содержимого
+### 0xFD4DDF — two-line content dispatcher
 
-400+ инструкций. Работает с тем же пулом слотов `0x43BC`, что и `0xFD75B0`,
-но **резервирует/использует ДВА слота на один `content_id`** — характерная
-пара вызовов в хвосте:
-
-```
-FD4F3D: CALL 0xFD514C(слот, 1)     ; строка 1
-FD4F46: CALL 0xFD514C(слот, 2)     ; строка 2
-```
-
-Это подходит для содержимого из двух строк (например, заголовок+текст
-сообщения Check-Control), в отличие от `0xFD75B0`, который занимает один
-слот.
-
-В самом конце, после операций со слотами, вызывается финальная тройка:
+400+ instructions. Works with the same `0x43BC` slot pool as
+`0xFD75B0`, but **reserves/uses TWO slots per `content_id`** — a
+characteristic pair of calls at the tail:
 
 ```
-FD5129: RW0 = CALLP [0xF9F400](id, arg2)   ; заглушка -- ТОЛЬКО RETP, ничего не делает
+FD4F3D: CALL 0xFD514C(slot, 1)     ; line 1
+FD4F46: CALL 0xFD514C(slot, 2)     ; line 2
+```
+
+This fits two-line content (for example, Check-Control message
+title+body), unlike `0xFD75B0`, which occupies a single slot.
+
+At the very end, after the slot operations, a final trio is called:
+
+```
+FD5129: RW0 = CALLP [0xF9F400](id, arg2)   ; stub -- RETP ONLY, does nothing
 FD5135: CALLP [0xF9F322](RW0, id, 0)
 FD5141: CALLP [0xF9F471](RW0, id, 0)
 ```
 
-**`0xF9F400` оказался пустой заглушкой** (`LINK; RETP` без единой
-содержательной инструкции) — в этом конкретном пути конвейера значение не
-вычисляется здесь, оно уже подготовлено выше по стеку вызовов (в
-не разобранных `FD4578`/`FD4888`/`FD4994`/`FD4814`/`FD48B6`/`FD492D`/
-`FD4C98`).
+**`0xF9F400` turned out to be an empty stub** (`LINK; RETP` with not a
+single substantive instruction) — in this specific pipeline path the
+value is not computed here; it has already been prepared higher up the
+call stack (in the unanalyzed `FD4578`/`FD4888`/`FD4994`/`FD4814`/
+`FD48B6`/`FD492D`/`FD4C98`).
 
-### 0xF9F322 / 0xF9F471 — не форматтеры, а буферы с кэшированием
+### 0xF9F322 / 0xF9F471 — not formatters, but cached buffers
 
-Оба устроены одинаково: пара «ключ/буфер» в ОЗУ (`[0x073C]`/`[0x073F]` у
-первого, `[0x0706]`/`[0x0709]` у второго). Если новый ключ совпадает с
-предыдущим — работа пропускается (значение уже в буфере с прошлого раза).
-Если отличается — вызывается `0xFCF66E(буфer, источник)`.
+Both are structured identically: a "key/buffer" pair in RAM
+(`[0x073C]`/`[0x073F]` for the first, `[0x0706]`/`[0x0709]` for the
+second). If the new key matches the previous one, work is skipped (the
+value is already in the buffer from last time). If it differs,
+`0xFCF66E(buffer, source)` is called.
 
-**`0xFCF66E` — это `strcpy`**: копирует байты из источника в приёмник
-до нулевого байта. Чистая утилита работы со строками, ничего
-специфичного для отображения.
+**`0xFCF66E` is `strcpy`**: copies bytes from source to destination up
+to the null byte. Pure string utility, nothing display-specific.
 
 ```
 FCF670: dest = arg1 ; src = arg2
-FCF676: цикл: dest[i] = src[i] ; if src[i]!=0 continue
+FCF676: loop: dest[i] = src[i] ; if src[i]!=0 continue
 ```
 
-### Итог вертикального разбора
+### Vertical analysis summary
 
-Прошёл цепочку на 9 уровней вниз — от CAN-сообщения до этой точки:
+Traced the chain 9 levels down — from the CAN message to this point:
 ```
-CAN 0x1D2 -> RAM 0x09FB -> геттер атрибута -> show_element ->
-диспетчер -> упаковка дескриптора -> кольцевая очередь -> потребитель ->
-FD4DDF/FD75B0 (менеджер слотов) -> F9F322/F9F471 (буфер+кэш) -> strcpy
+CAN 0x1D2 -> RAM 0x09FB -> attribute getter -> show_element ->
+dispatcher -> descriptor packing -> ring queue -> consumer ->
+FD4DDF/FD75B0 (slot manager) -> F9F322/F9F471 (buffer+cache) -> strcpy
 ```
 
-**Здесь код стал полностью общим (generic) слоем буферизации строк**,
-не относящимся конкретно ни к передаче, ни к какому-либо одному типу
-содержимого — это инфраструктура, используемая всеми `content_id`
-одинаково. Собственно вычисление значения (чтение датчика/счётчика,
-превращение числа в текст) происходит **до** этой точки, в функциях,
-специфичных для каждого типа контента, которые ещё не разобраны:
+**Here the code becomes a completely generic string-buffering layer**,
+unrelated specifically to gear display or any single content type — it
+is infrastructure used identically by all `content_id`s. The actual
+value computation (reading a sensor/counter, converting a number to
+text) happens **before** this point, in functions specific to each
+content type that have not yet been analyzed:
 `FD4578`, `FD4888`, `FD4994`, `FD4814`, `FD48B6`, `FD492D`, `FD4C98`.
-Ни в одной из них не нашлось деления (`DIVUW`/`DIVU`) — то есть
-форматирование чисел, если оно тут, использует не арифметику "цифра за
-цифрой", а что-то другое (таблицу, BCD, или лежит ещё глубже).
+None of them contain a division (`DIVUW`/`DIVU`) — meaning number
+formatting, if it lives here, does not use "digit-by-digit" arithmetic,
+but something else (a table, BCD, or it sits even deeper).
 
-### Рекомендация для продолжения (если решите)
+### Recommendation for continuing (if you decide to)
 
-Дальнейший вертикальный спуск по `FD4DDF`/`FD514C` малопродуктивен — это
-общая инфраструктура. **Более быстрый путь к цели с вольтметром/ОЖ**:
-взять готовый числовой `content_id`, который уже показывает похожее
-значение (например, наружная температура — известно, что она обслуживается
-`F9CEC9`/`F9CEC3` из перехода уровня 3->4, привязана к блоку
-`Aussentemperatur`), найти его запись в дескрипторной таблице `0xF825B2`
-(по формуле `id*8`), и проследить путь его собственного форматирования —
-это покажет конкретный, работающий пример «сенсор -> число -> текст на
-экране» короче, чем продолжать разбор общей инфраструктуры слотов.
+Further vertical descent through `FD4DDF`/`FD514C` has low payoff — it
+is shared infrastructure. **Faster path to the voltmeter/coolant temp
+goal**: take an existing numeric `content_id` that already displays a
+similar value (for example, outside temperature — known to be served by
+`F9CEC9`/`F9CEC3` from the level 3->4 transition, tied to the
+`Aussentemperatur` block), find its entry in the `0xF825B2` descriptor
+table (via `id*8`), and trace its own formatting path — this will show
+a concrete, working "sensor -> number -> on-screen text" example faster
+than continuing to analyze the shared slot infrastructure.
 
 
-## ★★ Найден цифровой блок BC (Bordcomputer): скорость/расход/дальность/средний расход (2026-08-04)
+## ★★ Found the digital BC (Bordcomputer) block: speed/consumption/range/avg consumption (2026-08-04)
 
-По просьбе владельца сместил фокус с наружной температуры (другой дисплей)
-на цифровой блок бортового компьютера — и нашёл именно то семейство
-режимов, которое нужно.
+At the owner's request, shifted focus from outside temperature (a
+different display) to the digital on-board computer block — and found
+the exact family of modes we need.
 
-### 0xF9EF7C — подтверждено: дескриптор по content_id
+### 0xF9EF7C — confirmed: descriptor by content_id
 
 ```
 F9EF7C: id = @RW3+0x06
-        если id < 0 -> вернуть NULL (0)
-        иначе: адрес = 0x00F825B2 + id*8   (LSLL,#3 = *8)
+        if id < 0 -> return NULL (0)
+        else: address = 0x00F825B2 + id*8   (LSLL,#3 = *8)
 ```
 
-Статическая таблица дескрипторов, 8 байт на запись, индекс = `content_id`
-напрямую. Подтверждает разбор из прошлого шага.
+Static descriptor table, 8 bytes per entry, index = `content_id`
+directly. Confirms the analysis from the previous step.
 
-### Найден переключатель режимов цифрового BC-дисплея
+### Found the digital BC display mode switcher
 
-**`0xFE9AB6` — `next_bc_mode(текущий)`**: `режим = (текущий+1) mod 6`,
-с пропуском режимов, не разрешённых кодированием:
+**`0xFE9AB6` — `next_bc_mode(current)`**: `mode = (current+1) mod 6`,
+skipping modes not enabled by coding:
 
 ```
-если [0x1610]==0 и режим==2: проверить валидность через указатель [0x544C]
-если режим==4: если НЕ включён DIGITAL_KVA (Ausstattung_PL2 байт8 бит7,
-               RAM 0x0A9C:7) -> пропустить, взять следующий
-если режим==5: если НЕ включён BC_DIGITAL_V (Steuerung_Anzeige_1 байт1
-               бит1, RAM 0x13AB:1) -> пропустить
-если [0x1610]==0 и GETRIEBE_ART в {automatik,ssg} (не механика):
-    остановиться на любом режиме
-иначе (механика): режим==0 пропускается, если не разрешён предикат FAD862
+if [0x1610]==0 and mode==2: check validity via pointer [0x544C]
+if mode==4: if DIGITAL_KVA is NOT enabled (Ausstattung_PL2 byte8 bit7,
+            RAM 0x0A9C:7) -> skip, take next
+if mode==5: if BC_DIGITAL_V is NOT enabled (Steuerung_Anzeige_1 byte1
+            bit1, RAM 0x13AB:1) -> skip
+if [0x1610]==0 and GETRIEBE_ART in {automatik,ssg} (not manual):
+    stop on any mode
+else (manual): mode==0 is skipped unless predicate FAD862 allows it
 ```
 
-**Диспетчер режимов — `0xFE979E`**, ветвление по `RW1` (0-5):
+**Mode dispatcher — `0xFE979E`**, branching on `RW1` (0-5):
 
-| Режим | Обработчик | Источник значения | Форматтер | Что это, скорее всего |
+| Mode | Handler | Value source | Formatter | Most likely meaning |
 |---|---|---|---|---|
-| 0 | `0xFE996C` | — | — | не установлено |
-| 1 | `0xFE9819` | `0xFCB739` | `0xFE9BDD` (свой) | **вероятно ЗАПАС ХОДА** (свой формат, без общих констант с расходом) |
-| 2 | `0xFE9856` | через указатель `[0x5448]` | — | не установлено (подключаемый обработчик) |
-| 3 | `0xFE97DE` | `0xFCAFC5` | `0xFE9B60` (тот же, что режим 4!) | **вероятно СРЕДНИЙ РАСХОД** (тот же класс величины, что и режим 4) |
-| **4** | `0xFE9909` | `0xFE9A4E` | `0xFE9B60` | **ЦИФРОВОЙ РАСХОД (DIGITAL_KVA)** — подтверждено кодировочным гейтом |
-| **5** | `0xFE98A9` | `0xFCB7F6` | `0xFE9C06` (свой) | **ЦИФРОВАЯ СКОРОСТЬ (BC_DIGITAL_V)** — подтверждено кодировочным гейтом |
+| 0 | `0xFE996C` | — | — | unidentified |
+| 1 | `0xFE9819` | `0xFCB739` | `0xFE9BDD` (own) | **likely RANGE** (own formatter, no constants shared with consumption) |
+| 2 | `0xFE9856` | via pointer `[0x5448]` | — | unidentified (pluggable handler) |
+| 3 | `0xFE97DE` | `0xFCAFC5` | `0xFE9B60` (same as mode 4!) | **likely AVG CONSUMPTION** (same quantity class as mode 4) |
+| **4** | `0xFE9909` | `0xFE9A4E` | `0xFE9B60` | **DIGITAL CONSUMPTION (DIGITAL_KVA)** — confirmed by coding gate |
+| **5** | `0xFE98A9` | `0xFCB7F6` | `0xFE9C06` (own) | **DIGITAL SPEED (BC_DIGITAL_V)** — confirmed by coding gate |
 
-**Режимы 4 и 5 доказаны** — привязаны к конкретным именованным параметрам
-кодирования (`DIGITAL_KVA`, `BC_DIGITAL_V` из `KMBI_PL2.C08`). Режимы 1 и 3
-— **гипотеза** по структурному сходству (общий форматтер с расходом для
-режима 3, собственный для режима 1), не подтверждено именами.
+**Modes 4 and 5 are proven** — tied to specific named coding
+parameters (`DIGITAL_KVA`, `BC_DIGITAL_V` from `KMBI_PL2.C08`). Modes 1
+and 3 are a **hypothesis** based on structural similarity (shared
+formatter with consumption for mode 3, dedicated one for mode 1), not
+confirmed by names.
 
-### Сглаживание расхода — 0xFE9909 (режим 4)
-
-```
-FE990D: сырое = CALL [0xFE9A4E]
-FE9913: если сырое == 0xFFFE (нет данных) -> взять предыдущее фильтрованное
-        иначе: если F9FF7E([0x2CFE],[0x2D00]) не прошло:
-                  [0x2D02] = сырое ; [0x2D00] = CALLP F9FF7A(...)
-               иначе: использовать [0x2D02]
-```
-
-Классическая фильтрация мгновенного расхода — сглаживание против
-скачков показаний, типичное поведение "instantaneous consumption" во
-всех бортовых компьютерах.
-
-### Источник сырого значения расхода — 0xFE9A4E
-
-Не работает с CAN-буфером напрямую (в отличие от `0x1D2`) — вызывает
-`0xFBEC36` (получить raw + признак единиц измерения через `0xFC1ACD`),
-затем пересчитывает по одной из трёх констант в зависимости от единиц:
-`0x2710`(10000), `0x6E58`(28248), `0x5BE1`(23521) — это коэффициенты
-конверсии л/100км ↔ миль/галлон (imperial/US). Сентинель отсутствия
-данных — `0x03E7` (999).
-
-### Источник скорости — 0xFCB7F6
-
-Не единый источник, а цепочка кандидатов с проверкой валидности:
-`CALLP [0xFAE649]` → если не годится и не установлен флаг `[0x0C50]:2` →
-`CALLP [0xFAE63C]` → если не годится → `CALLP [0xFAE5A3]`. Похоже на выбор
-между несколькими источниками скорости (колёсный датчик / ABS / резерв).
-
-### Граница разбора
-
-Не дошёл до конкретных CAN-адресов/сообщений, откуда `0xFBEC36` и цепочка
-`FAE649/FAE63C/FAE5A3` берут сырые данные — это следующий уровень, по духу
-аналогичный тому, как был найден буфер `0x4140` для `0x1D2`. Также не
-разобраны обработчики режимов 0, 2 и сами форматтеры чисел
-(`0xFE9B60`,`0xFE9BDD`,`0xFE9C06`,`0xFE9C06`) — именно там, скорее всего,
-живёт настоящее превращение числа в текст (деление/остаток на 10 и т.п.,
-не найденное на предыдущем уровне).
-
-### Практическая ценность для цели проекта
-
-Это самый близкий из всех найденных путей к нужному для вольтметра и
-температуры ОЖ: **готовая, кодированием управляемая, циклическая
-инфраструктура BC-дисплея** с чётким паттерном
-`raw_fetch -> (опционально сглаживание) -> formatter -> show_element`.
-Если добавлять новое значение, естественный путь — не городить отдельный
-элемент с нуля, а либо расширить этот цикл `next_bc_mode` седьмым режимом,
-либо переиспользовать один из уже существующих (0,2 — не идентифицированы,
-возможный кандидат на замену/расширение).
-
-
-## ⚠️ Поправка: 0xFE9B60/0xFE9C06 — НЕ форматтеры, а санитизация диапазона (2026-08-04)
-
-Разбор показал: то, что в прошлой записи было названо "форматтер", на
-самом деле — функции **ограничения диапазона значения по единице
-измерения**, вызываемые ПЕРЕД настоящим форматированием, а не вместо него.
-
-### 0xFE9C06 (режим 5, скорость) — 12 инструкций, без вызовов
+### Consumption smoothing — 0xFE9909 (mode 4)
 
 ```
-если значение != 0xFFFE (нет данных):
-    если значение > 0x270F (9999) -> обрезать до 9999
+FE990D: raw = CALL [0xFE9A4E]
+FE9913: if raw == 0xFFFE (no data) -> use previous filtered value
+        else: if F9FF7E([0x2CFE],[0x2D00]) did not pass:
+                  [0x2D02] = raw ; [0x2D00] = CALLP F9FF7A(...)
+              else: use [0x2D02]
 ```
 
-### 0xFE9B60 (режимы 3 и 4, расход) — диспетчер по единице измерения
+Classic instantaneous-consumption filtering — smoothing against jumpy
+readings, typical "instantaneous consumption" behavior across on-board
+computers.
 
-`0xFC1ACD` возвращает код единицы (0-3), для каждой — свой диапазон:
+### Raw consumption value source — 0xFE9A4E
 
-| Код единицы | Мин | Макс |
+Does not work with the CAN buffer directly (unlike `0x1D2`) — calls
+`0xFBEC36` (fetch raw + unit indicator via `0xFC1ACD`), then rescales
+using one of three constants depending on units:
+`0x2710`(10000), `0x6E58`(28248), `0x5BE1`(23521) — these are
+L/100km ↔ mpg (imperial/US) conversion factors. Missing-data sentinel
+is `0x03E7` (999).
+
+### Speed source — 0xFCB7F6
+
+Not a single source, but a chain of candidates with validity checks:
+`CALLP [0xFAE649]` → if invalid and flag `[0x0C50]:2` is not set →
+`CALLP [0xFAE63C]` → if invalid → `CALLP [0xFAE5A3]`. Looks like
+selection among multiple speed sources (wheel sensor / ABS / backup).
+
+### Analysis boundary
+
+Did not reach the specific CAN addresses/messages where `0xFBEC36` and
+the `FAE649/FAE63C/FAE5A3` chain get their raw data — that is the next
+level down, analogous in spirit to how the `0x4140` buffer was found
+for `0x1D2`. Also unanalyzed are the mode 0 and 2 handlers and the
+number formatters themselves
+(`0xFE9B60`,`0xFE9BDD`,`0xFE9C06`,`0xFE9C06`) — that is most likely
+where the actual number-to-text conversion lives (division/modulo by 10,
+etc., not found at the previous layer).
+
+### Practical value for the project goal
+
+This is the closest path found to what is needed for the voltmeter and
+coolant temperature: a **ready-made, coding-controlled, cyclic BC
+display infrastructure** with a clear pattern
+`raw_fetch -> (optional smoothing) -> formatter -> show_element`.
+When adding a new value, the natural path is not to build a separate
+element from scratch, but either to extend this `next_bc_mode` cycle
+with a seventh mode, or to reuse one of the existing ones (0, 2 —
+unidentified, potential candidates for replacement/extension).
+
+## ⚠️ Correction: 0xFE9B60/0xFE9C06 are NOT formatters, but range sanitization (2026-08-04)
+
+Analysis showed that what the previous note called a "formatter" is
+actually a set of functions for **clamping the value range based on the
+unit of measurement**, called BEFORE real formatting rather than instead
+of it.
+
+### 0xFE9C06 (mode 5, speed) — 12 instructions, no calls
+
+```
+if value != 0xFFFE (no data):
+    if value > 0x270F (9999) -> clamp to 9999
+```
+
+### 0xFE9B60 (modes 3 and 4, consumption) — dispatcher by unit of measurement
+
+`0xFC1ACD` returns the unit code (0-3), each with its own range:
+
+| Unit code | Min | Max |
 |---|---|---|
-| 0 (по умолчанию) | — | `0x18B` (395) |
+| 0 (default) | — | `0x18B` (395) |
 | 1 | `0x46` (70) | `0x3E7` (999) |
 | 2 | `0x3C` (60) | `0x3E7` (999) |
 | 3 | `0x19` (25) | `0x3E7` (999) |
 
-Правдоподобно: единица 0 — л/100км×10 (макс 39.5), единицы 1-3 —
-разные варианты миль/галлон (UK/US) и км/л, с не пересекающимися
-допустимыми диапазонами разумных значений расхода.
+Plausibly: unit 0 is L/100km×10 (max 39.5), units 1-3 are different
+variants of mpg (UK/US) and km/L, with non-overlapping valid ranges of
+reasonable consumption values.
 
-### Значение находки
+### Significance of the finding
 
-**Настоящее превращение числа в текст ещё не найдено.** Оно происходит
-либо (а) в коде, который получает уже клэмпнутое значение из этих функций
-и вызывается ПОСЛЕ них (не проверено — вызывающий код мы разобрали раньше
-этих функций, нужно вернуться на уровень выше и посмотреть, что делается
-с результатом после вызова клэмпа), либо (б) через табличный метод
-(precomputed lookup вместо деления), что объясняет, почему ни в одной из
-проверенных ранее функций (`FD4578` и др.) не нашлось `DIVUW`.
+**The actual number-to-text conversion has not been found yet.** It happens
+either (a) in code that receives the already-clamped value from these
+functions and runs AFTER them (not checked yet — we disassembled the
+caller before these functions, so we need to go one level up and see what
+happens to the result after calling the clamp), or (b) via a lookup table
+(precomputed lookup instead of division), which would explain why none of
+the previously checked functions (`FD4578`, etc.) contained `DIVUW`.
 
-Обновление статуса: практическая цепочка для BC-дисплея теперь выглядит
-так:
-
-```
-raw_fetch -> (сглаживание, только для расхода) -> клэмп диапазона по
-единице измерения (FE9B60/FE9C06) -> ??? число-в-текст (не найдено) ->
-show_element/очередь -> отрисовка
-```
-
-
-## ★★★ Найдено число-в-текст: 0xFDC80D — универсальный itoa() (2026-08-04)
-
-Вернулся к вызывающему коду сразу после клэмпа `0xFE9C06` в обработчике
-режима 5 (`0xFE98A9`) и нашёл настоящее форматирование.
-
-### Хвост 0xFE98A9 — сборка строки "ЦЕЛОЕ.ДРОБНОЕ"
+Status update: the practical chain for the BC display now looks like this:
 
 ```
-FE9A00: DIVUW значение/10             ; частное = целая часть/10... (см. ниже)
-FE9A0C: RW1 = CALLP [0xFDC80D](частное)   ; <<< форматирует ЦЕЛУЮ часть в ASCII
-FE9A22: buf[RW1] = 0x2E               ; '.' десятичная точка
-FE9A2B: DIVUW значение/10 -> остаток  ; последняя цифра (десятые)
-FE9A2E: цифра = остаток + 0x30        ; '0'..'9' ASCII
-FE9A3C: buf[RW1+1] = цифра
-FE9A44: buf[конец] = 0                ; завершающий ноль
+raw_fetch -> (smoothing, consumption only) -> range clamp by unit of
+measurement (FE9B60/FE9C06) -> ??? number-to-text (not found) ->
+show_element/queue -> rendering
 ```
 
-Формат вывода — **`ЦЕЛОЕ.Д`** (целая часть плюс один знак после запятой).
 
-### 0xFDC80D — универсальный конвертер 32-битного числа в десятичную строку
+## ★★★ Found number-to-text: 0xFDC80D — universal itoa() (2026-08-04)
 
-```
-итог = FDC80D(value, output_buffer)
-```
+Went back to the caller right after the `0xFE9C06` clamp in the mode 5
+handler (`0xFE98A9`) and found the actual formatting.
 
-Алгоритм классический (без стека переменной длины):
-1. **Цикл 1** (`FDC81F-FDC839`): делит `value` на 10 через `FCF48C`,
-   одновременно копит в `@RW3-0x04` делитель `10^(N-1)`, умножая его на 10
-   через `FCF5A0` на каждой итерации, пока частное не станет 0 — то есть
-   **сначала считает, сколько всего цифр** в числе.
-2. **Цикл 2** (`FDC83D-FDC874`): извлекает цифры от старшей к младшей:
-   частное = `value / делитель` (`FCF48C`), цифра = `частное % 10`
-   (`FCF52F`), `цифра + 0x30` → ASCII, пишет в `output_buffer[позиция]`,
-   затем `делитель /= 10` и повтор.
-3. Возвращает `RW0` = число записанных цифр.
-
-Строит-помощники — реализация 32-битных операций программно (чип не имеет
-аппаратного 32-битного делителя):
-- **`0xFCF48C`** — беззнаковое деление 32/32 (с быстрым путём через
-  аппаратный `DIVUW`, когда делитель помещается в 16 бит; иначе —
-  классический алгоритм сдвиг-вычитание с нормализацией через `NRML`)
-- **`0xFCF52F`** — тот же алгоритм, но возвращает остаток вместо частного
-- **`0xFCF5A0`** — 32-битное умножение через комбинацию `MULUW`
-
-### Итог: полная и подтверждённая цепочка BC-дисплея
+### Tail of 0xFE98A9 — building the "INT.FRAC" string
 
 ```
-CAN/сенсор -> raw_fetch -> (сглаживание, для расхода) ->
-  клэмп диапазона по единице измерения (0xFE9B60/0xFE9C06) ->
-  0xFDC80D(value, buf) -> "ЦЕЛОЕ" (32-битный itoa, FCF48C/FCF52F/FCF5A0) ->
-  дописать '.' и одну дробную цифру ->
-  show_element / кольцевая очередь -> менеджер слотов -> отрисовка
+FE9A00: DIVUW value/10                  ; quotient = integer part/10... (see below)
+FE9A0C: RW1 = CALLP [0xFDC80D](quotient) ; <<< formats the INTEGER part to ASCII
+FE9A22: buf[RW1] = 0x2E                 ; '.' decimal point
+FE9A2B: DIVUW value/10 -> remainder     ; last digit (tenths)
+FE9A2E: digit = remainder + 0x30        ; '0'..'9' ASCII
+FE9A3C: buf[RW1+1] = digit
+FE9A44: buf[end] = 0                    ; null terminator
 ```
 
-**`0xFDC80D` — это готовый, универсальный, проверенный на 32-битных
-значениях преобразователь "число → ASCII-строка", не привязанный к
-скорости или расходу конкретно.** Это ключевая находка для практической
-цели проекта: чтобы вывести напряжение бортсети или температуру ОЖ как
-число на экран, не нужно писать свой numeral-to-text — можно напрямую
-вызвать `0xFDC80D(значение, буфер)` и получить готовую десятичную строку,
-как это делает вся остальная прошивка.
+Output format is **`INT.F`** (integer part plus one digit after the
+decimal point).
 
-### Что дальше, если продолжать в практическую сторону
-
-1. Проверить аналогичный хвост в обработчике режима 4 (расход,
-   `0xFE9909`, после его собственного клэмпа `0xFE9B60`) — весьма вероятно,
-   что там та же схема "0xFDC80D + точка + дробная цифра", но не
-   подтверждено чтением кода.
-2. Понять формат вывода буфера в `show_element`/дескриптор `0xF825B2` —
-   как строка ASCII попадает в `content_id`-запись (это последнее
-   недостающее звено между "у меня есть готовая строка" и "она появилась
-   на экране").
-3. Найти источник сырых значений напряжения/температуры на шине (эта часть
-   не относится к KOMBI-прошивке напрямую — physical DME/PT-CAN, отдельная
-   ECU, недоступная в имеющихся дампах).
-
-
-## ★★★ Три вопроса закрыты: путь отрисовки BC, и источники напряжения/ОЖ (2026-08-04)
-
-### 1. Режим 4 (расход) подтверждён — буквально тот же код
-
-`0xFE9909` (mode4) переходит `JMP` (не `CALL`, то есть без нового кадра
-стека) в общий хвост `0xFE99A5`, идентичный байт в байт хвосту `0xFE98A9`
-(mode5, скорость). Это не "похожий код" — это **один и тот же код**,
-общий для режимов 3/4/5. Формула `0xFDC80D + '.' + одна дробная цифра`
-подтверждена для расхода так же строго, как для скорости.
-
-### 2. Как строка попадает на экран — ОБНАРУЖЕН ВТОРОЙ, ОТДЕЛЬНЫЙ ПУТЬ ОТРИСОВКИ
-
-Важное уточнение к прежней картине. Прослеживая, откуда берётся буфер
-вывода (`0xFE930E`, вызывающая диспетчер режимов `0xFE979E`), выяснилось:
-**цифровой BC-дисплей НЕ проходит через систему `content_id` / кольцевую
-очередь / пул слотов** (`FB65C7`/`FD4DDF`/`FD75B0`/`0xF825B2`), которую мы
-разбирали раньше. У него **свой, более прямой путь**:
+### 0xFDC80D — universal 32-bit integer to decimal string converter
 
 ```
-0xFE930E: буфер = локальная переменная на стеке (LINK 0x1E, ~26 байт)
-  -> CALL 0xFE979E(режим, ..., &буфер)   ; получить готовую строку
-  -> CALLP [0xFDB9E0] / [0xFDBB85]        ; измерить ширину текста
-  -> CALLP [0xFDBC25]                     ; закрасить фон (тот же примитив
-                                           ;   заливки, что и в рамке!)
-  -> CALLP [0xFDB9F0]                     ; измерить строку для центрирования
-  -> CALLP [0xFDC0D1]                     ; НАРИСОВАТЬ ТЕКСТ
+result = FDC80D(value, output_buffer)
 ```
 
-**`0xFDB9F0` и `0xFDC0D1` — это ТЕ ЖЕ САМЫЕ функции измерения и отрисовки
-текста**, что использовались в самой первой разобранной функции проекта —
-`0xFE616F`, которая рисует букву передачи и квадратик вокруг неё!
-`0xFDBC25` (заливка) — из того же семейства, что и `0xFDBA65`
-(дизер-заливка контура рамки).
+Classic algorithm (no variable-length stack):
+1. **Loop 1** (`FDC81F-FDC839`): divides `value` by 10 via `FCF48C`,
+   while accumulating the divisor `10^(N-1)` in `@RW3-0x04` by multiplying
+   it by 10 via `FCF5A0` on each iteration until the quotient becomes 0 —
+   i.e., **first counts how many total digits** are in the number.
+2. **Loop 2** (`FDC83D-FDC874`): extracts digits from most significant to
+   least significant: quotient = `value / divisor` (`FCF48C`),
+   digit = `quotient % 10` (`FCF52F`), `digit + 0x30` → ASCII, writes to
+   `output_buffer[pos]`, then `divisor /= 10` and repeats.
+3. Returns `RW0` = number of digits written.
 
-**Вывод: в прошивке минимум два независимых механизма вывода на экран.**
-Система `content_id`/очередь/слоты — вероятно, для Check-Control-сообщений
-и иконок. Прямой путь `format -> measure -> center -> fill -> draw text` —
-для цифровых показометров (скорость, расход) И для индикатора передачи.
-**Это хорошая новость: механизм, нужный для цели проекта, — тот же самый,
-что уже полностью разобран с самого начала расследования.**
+Helper routines — software implementation of 32-bit operations (the chip
+has no hardware 32-bit divider):
+- **`0xFCF48C`** — unsigned 32/32 division (with a fast path through
+  hardware `DIVUW` when the divisor fits in 16 bits; otherwise a classic
+  shift-and-subtract algorithm with normalization via `NRML`)
+- **`0xFCF52F`** — same algorithm, returning the remainder instead of the
+  quotient
+- **`0xFCF5A0`** — 32-bit multiplication via a combination of `MULUW`
 
-### 3. Нужен ли дамп DME — НЕТ, подтверждено по двум независимым основаниям
+### Summary: complete, confirmed BC display chain
 
-Интуиция владельца верна. Проверил по community DBC-проекту (уже
-локально, не нужен новый источник):
+```
+CAN/sensor -> raw_fetch -> (smoothing, for consumption) ->
+  range clamp by unit of measurement (0xFE9B60/0xFE9C06) ->
+  0xFDC80D(value, buf) -> "INT" (32-bit itoa, FCF48C/FCF52F/FCF5A0) ->
+  append '.' and one fractional digit ->
+  show_element / ring queue -> slot manager -> rendering
+```
 
-| Сигнал | CAN ID | Байт/биты | Формула | Получатель |
+**`0xFDC80D` is a ready-made, universal, 32-bit-tested "number → ASCII
+string" converter, not tied specifically to speed or consumption.** This
+is the key finding for the project's practical goal: to display board
+voltage or coolant temperature as a number on screen, we don't need to
+write our own numeral-to-text routine — we can call `0xFDC80D(value, buf)`
+directly and get a ready-made decimal string, just like the rest of the
+firmware does.
+
+### Next steps, if continuing on the practical side
+
+1. Check the corresponding tail in the mode 4 handler (consumption,
+   `0xFE9909`, after its own clamp `0xFE9B60`) — very likely it uses the
+   same "0xFDC80D + dot + fractional digit" pattern, though not yet
+   confirmed by reading the code.
+2. Understand the buffer output format in `show_element`/descriptor
+   `0xF825B2` — how the ASCII string enters the `content_id` record (the
+   last missing link between "I have a ready string" and "it appeared on
+   screen").
+3. Find the source of raw voltage/temperature values on the bus (this part
+   is not directly inside the KOMBI firmware — physical DME/PT-CAN, a
+   separate ECU not present in the available dumps).
+
+
+## ★★★ Three questions closed: BC draw path, and voltage/coolant sources (2026-08-04)
+
+### 1. Mode 4 (consumption) confirmed — literally the same code
+
+`0xFE9909` (mode4) does a `JMP` (not `CALL`, i.e. no new stack frame) into
+the shared tail `0xFE99A5`, byte-for-byte identical to the tail of
+`0xFE98A9` (mode5, speed). This isn't "similar code" — it's **the exact
+same code**, shared by modes 3/4/5. The `0xFDC80D + '.' + one fractional
+digit` formula is confirmed for consumption just as strictly as for speed.
+
+### 2. How the string reaches the screen — FOUND A SECOND, SEPARATE DRAW PATH
+
+An important correction to the previous picture. Tracing where the output
+buffer comes from (`0xFE930E`, which calls the mode dispatcher `0xFE979E`)
+revealed that **the digital BC display does NOT go through the
+`content_id` / ring queue / slot pool system**
+(`FB65C7`/`FD4DDF`/`FD75B0`/`0xF825B2`) that we analyzed earlier. It has
+**its own, more direct path**:
+
+```
+0xFE930E: buffer = local variable on the stack (LINK 0x1E, ~26 bytes)
+  -> CALL 0xFE979E(mode, ..., &buffer)    ; get the formatted string
+  -> CALLP [0xFDB9E0] / [0xFDBB85]        ; measure text width
+  -> CALLP [0xFDBC25]                     ; fill background (same fill
+                                          ;   primitive as in the frame!)
+  -> CALLP [0xFDB9F0]                     ; measure string for centering
+  -> CALLP [0xFDC0D1]                     ; DRAW TEXT
+```
+
+**`0xFDB9F0` and `0xFDC0D1` are the EXACT SAME text measurement and
+drawing functions** used in the very first function analyzed in the
+project — `0xFE616F`, which draws the gear letter and the square frame
+around it! `0xFDBC25` (fill) is from the same family as `0xFDBA65`
+(dithered fill of the frame outline).
+
+**Conclusion: the firmware has at least two independent screen output
+mechanisms.** The `content_id`/queue/slots system is likely for
+Check-Control messages and icons. The direct
+`format -> measure -> center -> fill -> draw text` path is for digital
+readouts (speed, consumption) AND for the gear indicator. **This is good
+news: the mechanism needed for the project's goal is the exact same one
+already fully analyzed from the start of the investigation.**
+
+### 3. Do we need a DME dump? NO — confirmed on two independent grounds
+
+The owner's intuition is right. Checked against the community DBC project
+(already available locally, no new source needed):
+
+| Signal | CAN ID | Byte/bits | Formula | Receiver |
 |---|---|---|---|---|
-| **Температура ОЖ** | `0x1D0` `EngineData` | байт 0, `TEMP_ENG` | raw−48 = °C | **Kombi, CIC** |
-| **Напряжение борта** | `0x3B4` `PowerBatteryVoltage` | биты 0-11, `BatteryVoltage` | raw×0.015 = В | **Kombi, CIC** |
+| **Coolant temp** | `0x1D0` `EngineData` | byte 0, `TEMP_ENG` | raw−48 = °C | **Kombi, CIC** |
+| **Board voltage** | `0x3B4` `PowerBatteryVoltage` | bits 0-11, `BatteryVoltage` | raw×0.015 = V | **Kombi, CIC** |
 
-**Оба сообщения уже перечисляют `Kombi` как получателя** — то есть
-приборка их и так штатно принимает (иначе откуда доступны диагностические
-пункты `09.00 UB` и `07.00 KTMP-MOM` из ранней разведки KOMB87.PRG —
-теперь понятно, откуда они это читают).
+**Both messages already list `Kombi` as a receiver** — meaning the cluster
+normally receives them already (which explains where diagnostic items
+`09.00 UB` and `07.00 KTMP-MOM` from early KOMB87.PRG reconnaissance come
+from — now it's clear where they read those values).
 
-Прошивку DME разбирать не нужно по трём причинам:
-1. Нам не важно, **как** DME вычисляет значения внутри себя — важно, что
-   уже лежит на шине, а это community-DBC уже документирует с проверенной
-   формулой.
-2. KOMBI уже официально числится получателем обоих сообщений — значит
-   в прошивке KOMBI, скорее всего, уже есть распаковщик (буфер вроде
-   `0x4140` для `0x1D2`), просто сейчас не используемый для отображения на
-   основном циферблате.
-3. Прошивка DME — это engine management, совсем другой уровень риска и
-   объёма работы, выходящий далеко за рамки уже начатого разбора KOMBI.
+We do not need to disassemble DME firmware for three reasons:
+1. We don't care **how** DME computes the values internally — what matters
+   is what's already on the bus, and the community DBC already documents
+   it with a verified formula.
+2. KOMBI is already officially listed as a receiver of both messages — so
+   the KOMBI firmware likely already has an unpacker (a buffer like
+   `0x4140` for `0x1D2`), just not currently used to display them on the
+   main dial.
+3. DME firmware is engine management — a completely different level of risk
+   and effort, far beyond the KOMBI analysis already started.
 
-**Следующий практический шаг**, если продолжать: искать в прошивке KOMBI
-распаковщики `0x1D0` и `0x3B4` той же техникой, что нашла буфер `0x4140`
-для `0x1D2` — по идиоме "чтение буфера, маска/сдвиг, запись в RAM с гейтом
-на флаг обновления". Если найдутся — это будет готовый источник живых
-данных, который останется только подключить к уже понятному пути
-`format(0xFDC80D) -> measure -> draw`.
-
-
-## Поиск распаковщиков 0x1D0 и 0x3B4 (2026-08-04): не завершён, причина методическая
-
-### Что проверено
-
-1. **Обобщил идиому `CLRB флаг ... BBS флаг,→назад`** (нашла `0x1D2`) на весь
-   образ. Нашла ровно 7 таких пар. Кроме уже известной (`[0x2632]`/`0x1D2`)
-   и второй, тоже транспортной (`[0x2630]`, буфер `0x4170-0x4171` —
-   похоже на **распаковщик `0x304 GearDisplay`**, собирает символ через те
-   же таблицы `0xF83C64/0xF83C74`, что и индикатор передачи), остальные 5
-   пар оказались обычными флагами состояния разных подсистем, не
-   CAN-идиомой.
-2. **Картировал диапазон `0x4000-0x4400`** по признаку «только чтение, без
-   записи» (сигнатура CAN-буфера). Нашёл несколько плотных 6-8-байтных
-   кластеров-кандидатов.
-3. **Искал "пачки" обращений** — несколько разных адресов буфера, читаемых
-   подряд в узком окне инструкций (сигнатура настоящего распаковщика).
-   Нашёл 5 таких мест:
-   - `0xFAA3BB`, буфер `0x41B4-0x41BA`: **отклонён** — проверки диапазона
-     `<=0x3B(59)` и `<=0x17(23)` выдают в нём часы:минуты:секунды
-     (вероятно, `GPS_UHR`), не температуру/напряжение.
-   - `0xFCCDE0` (и два его двойника `0xFCCE53`/`0xFCCED0`), буфер
-     `0x425C-0x4262`: детектор изменения содержимого (сравнение с кэшем
-     `0x2F9C..0x2FA2`, флаг `[0x2FD6]:4`) — структурно похож на настоящий
-     распаковщик CAN-сообщения, используется из **трёх независимо
-     скомпилированных мест**, но рядом не нашлось кода преобразования
-     значения (умножения/вычитания под формулы `raw−48` или `raw×0.015`
-     из DBC), поэтому подтвердить принадлежность **не удалось**.
-4. **Прямой поиск `SUB A, 0x30`** (смещение −48 из формулы температуры) —
-   **ноль совпадений** во всём образе.
-
-### Почему не получилось (в отличие от 0x1D2)
-
-Для `0x1D2` поиск сработал, потому что был **известный потребитель**:
-`RAM 0x0CFD`, найденный через цепочку рамки, и от него удалось пройти
-назад до распаковщика. Для `0x1D0`/`0x3B4` такого потребителя нет —
-KOMBI сейчас **не отображает** ни температуру ОЖ, ни напряжение борта на
-основном циферблате, значит нет кода, который их *использует*, от
-которого можно было бы оттолкнуться поиском назад. А поиск вперёд
-(угадывание буфера по эвристикам "только чтение", "пачка обращений")
-даёт кандидатов, но не умеет однозначно подтвердить, какому CAN ID
-какой буфер соответствует — потому что таблица фильтров CAN-контроллера
-(связка "ID сообщения -> адрес буфера") так и не найдена (см. более
-раннюю запись об этом же тупике при поиске инициализации `0x09FB`).
-
-### Более многообещающий путь для следующей попытки
-
-Диагностические пункты `09.00 (UB)` и `07.00 (KTMP-MOM)`, упомянутые в
-самом начале расследования (список заданий EDIABAS из `KOMB87.PRG`),
-почти наверняка обращаются к твёрдо заданному **идентификатору службы
-диагностики** (аналог UDS "Read Data By Local Identifier"), который
-обработчик диагностики в прошивке резолвит в конкретный адрес ОЗУ. Если
-найти диспетчер этих идентификаторов (по духу похожий на найденную ранее
-таблицу дескрипторов кодирования `0xF8379A` — вероятно, тоже таблица
-"идентификатор -> адрес, длина"), можно выйти на нужные адреса напрямую,
-не гадая по эвристикам буфера. Это не то же самое, что искать сам CAN
-unpacker — это, возможно, более короткий путь, поскольку диагностический
-обработчик обязан явно знать, откуда брать данные для ответа на конкретный
-идентификатор.
+**Next practical step**, if continuing: search the KOMBI firmware for
+unpackers of `0x1D0` and `0x3B4` using the same technique that found
+buffer `0x4140` for `0x1D2` — the idiom "read buffer, mask/shift, write to
+RAM gated by an update flag." If found, they will provide a ready source
+of live data that only needs to be hooked into the already understood
+`format(0xFDC80D) -> measure -> draw` path.
 
 
-## ★★★ КЛЮЧЕВОЕ ДЛЯ ПРАКТИКИ: диагностический протокол уже умеет то, что нужно (2026-08-04)
+## Search for 0x1D0 and 0x3B4 unpackers (2026-08-04): incomplete, methodological reason
 
-### Инструмент: decoderPrg.py из BimmerDaten расшифровывает .prg (XOR 0xF7)
+### What was checked
 
-`KOMB87.prg` оказался зашифрован простым XOR (`0xF7`), поэтому строки не
-находились. `BimmerDaten/decoderPrg.py` — готовый декодер формата
-EDIABAS BEST/1/BIP, даёт полный список из 140 заданий с байт-кодом.
+1. **Generalized the `CLRB flag ... BBS flag,→back` idiom** (which found
+   `0x1D2`) across the entire image. Found exactly 7 such pairs. Besides
+   the already known one (`[0x2632]`/`0x1D2`) and a second, also
+   transport-related one (`[0x2630]`, buffer `0x4170-0x4171` — looks like
+   the **`0x304 GearDisplay` unpacker**, builds a character via the same
+   `0xF83C64/0xF83C74` tables as the gear indicator), the remaining 5 pairs
+   turned out to be ordinary state flags of various subsystems, not a CAN
+   idiom.
+2. **Mapped range `0x4000-0x4400`** by the "read-only, no writes"
+   criterion (CAN buffer signature). Found several dense 6-8-byte
+   candidate clusters.
+3. **Searched for "bursts" of accesses** — several different buffer
+   addresses read consecutively in a narrow instruction window (signature
+   of a real unpacker). Found 5 such sites:
+   - `0xFAA3BB`, buffer `0x41B4-0x41BA`: **rejected** — range checks
+     `<=0x3B(59)` and `<=0x17(23)` give it away as hours:minutes:seconds
+     (probably `GPS_UHR`), not temperature/voltage.
+   - `0xFCCDE0` (and its two twins `0xFCCE53`/`0xFCCED0`), buffer
+     `0x425C-0x4262`: content-change detector (comparison against cache
+     `0x2F9C..0x2FA2`, flag `[0x2FD6]:4`) — structurally resembles a real
+     CAN message unpacker, used from **three independently compiled
+     places**, but no value-conversion code was found nearby
+     (multiply/subtract matching `raw−48` or `raw×0.015` from the DBC), so
+     its identity **could not be confirmed**.
+4. **Direct search for `SUB A, 0x30`** (offset −48 from the temperature
+   formula) — **zero matches** in the entire image.
 
-### Карта идентификаторов службы KWP2000 $21 (ReadDataByLocalIdentifier)
+### Why it didn't work (unlike 0x1D2)
 
-Извлечена из собираемого в каждом задании телеграмма
-`82 FF F1 21 <ID>`:
+For `0x1D2`, the search worked because there was a **known consumer**:
+`RAM 0x0CFD`, found via the frame chain, and from there we could trace
+backward to the unpacker. For `0x1D0`/`0x3B4` there is no such consumer —
+KOMBI currently **does not display** either coolant temperature or board
+voltage on the main dial, so there is no code that *uses* them to anchor a
+backward search. And forward search (guessing a buffer via "read-only" /
+"access burst" heuristics) yields candidates, but cannot unambiguously
+confirm which CAN ID maps to which buffer — because the CAN controller
+filter table (the "message ID -> buffer address" mapping) has still not
+been found (see the earlier note on the same dead end when searching for
+`0x09FB` initialization).
 
-| ID | Задание | Значение |
+### More promising path for the next attempt
+
+Diagnostic items `09.00 (UB)` and `07.00 (KTMP-MOM)` mentioned at the very
+start of the investigation (EDIABAS job list from `KOMB87.PRG`) almost
+certainly query a fixed **diagnostic service identifier** (analogous to
+UDS "Read Data By Local Identifier"), which the diagnostic handler in
+firmware resolves to a specific RAM address. If we find the dispatcher for
+these identifiers (similar in spirit to the previously found coding
+descriptor table `0xF8379A` — probably also an "identifier -> address,
+length" table), we can reach the needed addresses directly without
+guessing via buffer heuristics. That's not the same as finding the CAN
+unpacker itself — it's potentially a shorter path, since the diagnostic
+handler must explicitly know where to pull data from to answer a given
+identifier.
+
+
+## ★★★ KEY FOR PRACTICAL USE: the diagnostic protocol already does what we need (2026-08-04)
+
+### Tool: decoderPrg.py from BimmerDaten decrypts .prg (XOR 0xF7)
+
+`KOMB87.prg` turned out to be encrypted with a simple XOR (`0xF7`), which
+is why strings couldn't be found. `BimmerDaten/decoderPrg.py` is a
+ready-made EDIABAS BEST/1/BIP format decoder that gives the full list of
+140 jobs with bytecode.
+
+### Map of KWP2000 $21 (ReadDataByLocalIdentifier) identifiers
+
+Extracted from the telegram built in each job, `82 FF F1 21 <ID>`:
+
+| ID | Job | Meaning |
 |---|---|---|
-| 0x05 | STATUS_TACHO_LESEN | скорость |
-| 0x06 | STATUS_DREHZAHL_LESEN | обороты |
+| 0x05 | STATUS_TACHO_LESEN | speed |
+| 0x06 | STATUS_DREHZAHL_LESEN | RPM |
 | 0x09 | STATUS_CHECKCONTROL_LESEN | Check-Control |
-| 0x0A | STATUS_TANKINHALT | уровень топлива |
-| 0x0B | STATUS_GLOBAL_KM | пробег |
-| 0x0E | STATUS_KLEMMEN | состояние клемм |
-| **0x21** | **STATUS_KLEMMENSPANNUNG** | **напряжение борта** |
-| 0x22 | STATUS_A_TEMP_LESEN | наружная температура |
+| 0x0A | STATUS_TANKINHALT | fuel level |
+| 0x0B | STATUS_GLOBAL_KM | odometer |
+| 0x0E | STATUS_KLEMMEN | terminal state |
+| **0x21** | **STATUS_KLEMMENSPANNUNG** | **board voltage** |
+| 0x22 | STATUS_A_TEMP_LESEN | outside temperature |
 
-**Задания на температуру ОЖ у KOMBI нет вообще** — ни в списке из 140
-заданий, ни под этой службой. Подтверждает вывод: температуру ОЖ меряет
-DME, KOMBI её не публикует как собственный диагностический параметр (даже
-если и принимает по CAN для внутреннего использования, например для
-Check-Control «перегрев»).
+**KOMBI has no coolant temperature job at all** — neither in the list of
+140 jobs nor under this service. This confirms the conclusion: DME
+measures coolant temperature, and KOMBI does not expose it as its own
+diagnostic parameter (even if it receives it over CAN for internal use,
+such as Check-Control "overheat").
 
-### Диспетчер по этим ID в прошивке — НЕ найден в этой сессии
+### Dispatcher for these IDs in firmware — NOT found in this session
 
-Проверил все места `CMP A, 0x21` в коде — оказались **ложным
-срабатыванием**: это сравнение с диапазоном `0x20-0x25`, похоже на коды
-диагностической **сессии** (`StartDiagnosticSession`), не на диспетчер
-идентификаторов данных. Настоящий диспетчер для `$21`-запросов не
-локализован. Открытая задача, если возвращаться к этому вопросу.
+Checked all `CMP A, 0x21` sites in the code — they turned out to be
+**false positives**: comparisons against range `0x20-0x25`, likely
+diagnostic **session** codes (`StartDiagnosticSession`), not a data
+identifier dispatcher. The real dispatcher for `$21` requests has not been
+located. Open task if returning to this question.
 
-### ★ Более важная находка: штатный механизм подмены значения на стрелке
+### ★ More important finding: built-in mechanism to override a needle value
 
 ```
 STEUERN_TACHO: "Tacho auf beliebige Geschwindigkeit (0..300) setzen"
@@ -2750,370 +2757,369 @@ STEUERN_KVA:   "Momentanverbrauch in L/100km vorgeben...
                KWP2000: $30 InputOutputControlByLocalIdentifier
 ```
 
-BMW сама документирует в заводском диагностическом задании: **стрелку
-KVA можно подменить произвольным значением через штатный диагностический
-сервис `$30`, и та же стрелка управляет отображением температуры масла**
-— это ровно приём из статьи drive2 (часть 6), но подтверждённый
-официальной документацией задания, а не только реверсом статьи.
+BMW itself documents in the factory diagnostic job: **the KVA needle can
+be overridden with an arbitrary value via the built-in `$30` diagnostic
+service, and the same needle drives the oil temperature gauge** — this is
+the exact trick from the drive2 article (part 6), but confirmed by
+official job documentation rather than just the article's reverse
+engineering.
 
-Такие задания есть для: `STEUERN_TACHO`, `STEUERN_DREHZAHL`,
-`STEUERN_KVA`, `STEUERN_TANK`, `STEUERN_ACC_ZEIGER`, `STEUERN_VWF`.
-Служба `$30 InputOutputControlByLocalIdentifier` по стандарту KWP2000
-обычно действует, пока диагностическая сессия удерживается открытой
-(`shortTermAdjustment`) — то есть внешнее устройство, поддерживающее
-K-CAN/KWP2000 и удерживающее сессию, может **непрерывно перезаписывать
-показания существующей стрелки в реальном времени**, без единой правки
-прошивки и без обхода `AUTHENTISIERUNG`/`FLASH_SIGNATUR_PRUEFEN`.
+Such jobs exist for: `STEUERN_TACHO`, `STEUERN_DREHZAHL`, `STEUERN_KVA`,
+`STEUERN_TANK`, `STEUERN_ACC_ZEIGER`, `STEUERN_VWF`. Under KWP2000, the
+`$30 InputOutputControlByLocalIdentifier` service normally remains active
+as long as the diagnostic session is kept open (`shortTermAdjustment`) —
+meaning an external device that speaks K-CAN/KWP2000 and keeps the session
+alive can **continuously overwrite an existing needle reading in real
+time**, without a single firmware patch and without bypassing
+`AUTHENTISIERUNG`/`FLASH_SIGNATUR_PRUEFEN`.
 
-**Ограничение: подтверждено только для аналоговых стрелок**, не для
-цифрового BC-дисплея (нашей основной находки этой сессии). Заданий
-`STEUERN_SPANNUNG`/`STEUERN_TEMP`, нацеленных на цифровое поле, в списке
-из 140 не нашлось.
+**Limitation: confirmed only for analog needles**, not for the digital BC
+display (our main finding of this session). No
+`STEUERN_SPANNUNG`/`STEUERN_TEMP` jobs targeting the digital field were
+found in the list of 140.
 
-### Побочная, отложенная находка: задания аутентификации теперь читаемы
+### Side, deferred finding: authentication jobs are now readable
 
-`AUTHENTISIERUNG_ZUFALLSZAHL_LESEN` (@0x4390A) и `AUTHENTISIERUNG_START`
-(@0x446AD) теперь доступны для дизассемблирования через `decoderPrg.py` —
-то есть путь B (перепрошивка) стал на шаг более исследуемым, если решите
-им заниматься отдельно. Не разбирался в этой сессии — не входило в
-задачу, и это отдельный, больший по объёму риск.
+`AUTHENTISIERUNG_ZUFALLSZAHL_LESEN` (@0x4390A) and `AUTHENTISIERUNG_START`
+(@0x446AD) are now available for disassembly via `decoderPrg.py` — so
+path B (reflashing) has become a step more explorable if you decide to
+pursue it separately. Did not examine it in this session — it was out of
+scope, and it is a separate, larger risk.
 
 
-## ★★★ НАЙДЕНА подсистема АЦП: источник напряжения бортсети (2026-08-04)
+## ★★★ FOUND ADC subsystem: source of board voltage (2026-08-04)
 
-Прошлая попытка искать распаковщики CAN `0x1D0`/`0x3B4` провалилась. В этот
-раз зашёл иначе и нашёл **правильный источник**: напряжение приборка меряет
-**собственным АЦП**, а не берёт с шины. Это следует из самого названия
-диагностического задания — `STATUS_KLEMMENSPANNUNG` = «Klemmenspannung»,
-напряжение на клемме **самой приборки**, и подтверждается кодом.
+The previous attempt to find CAN unpackers for `0x1D0`/`0x3B4` failed.
+This time I came at it from a different angle and found the **right
+source**: the cluster measures voltage with its **own ADC**, rather than
+taking it from the bus. This follows from the diagnostic job name itself —
+`STATUS_KLEMMENSPANNUNG` = "Klemmenspannung", the voltage at the
+**cluster's own terminal**, and is confirmed by the code.
 
-### Обработчик результата АЦП (0xF9C4B7)
+### ADC result handler (0xF9C4B7)
 
 ```
-F9C4B9: MOV  A, IO[0x35] ; AND 0x40 ; BZ выход   ; флаг завершения преобразования
-F9C4D8: MOVW A, IO[0x36] ; ANDW A, 0x03FF        ; 10-битный результат
-F9C4FD: A = канал ; LSLW (x2) ; ADDW 0x02A0
-F9C504: MOVW @RW4+0x00, A                        ; результаты[канал] = значение
-F9C507: MOV  @RW1+0x02B0, 1                      ; флаг готовности[канал] = 1
+F9C4B9: MOV  A, IO[0x35] ; AND 0x40 ; BZ exit    ; conversion complete flag
+F9C4D8: MOVW A, IO[0x36] ; ANDW A, 0x03FF        ; 10-bit result
+F9C4FD: A = ch ; LSLW (x2) ; ADDW 0x02A0
+F9C504: MOVW @RW4+0x00, A                        ; results[ch] = value
+F9C507: MOV  @RW1+0x02B0, 1                      ; ready_flag[ch] = 1
 ```
 
-| Что | Адрес |
+| Item | Address |
 |---|---|
-| **массив результатов АЦП** | **`0x02A0`**, 2 байта на канал, 10 бит (0-1023) |
-| флаги готовности | `0x02B0`, 1 байт на канал |
-| регистры АЦП | `IO[0x34]/[0x35]` управление, `IO[0x36]` результат |
+| **ADC result array** | **`0x02A0`**, 2 bytes per channel, 10-bit (0-1023) |
+| ready flags | `0x02B0`, 1 byte per channel |
+| ADC registers | `IO[0x34]/[0x35]` control, `IO[0x36]` result |
 
-### API чтения
+### Read API
 
-| Функция | Что делает |
+| Function | What it does |
 |---|---|
-| **`0xF9C607`** | `read_adc(логич_канал)` -> значение |
-| `0xF9C647` | то же, но возвращает **адрес** ячейки |
-| `0xF9C58E` | альтернативный вариант (используется чаще) |
+| **`0xF9C607`** | `read_adc(logical_ch)` -> value |
+| `0xF9C647` | same, but returns the cell **address** |
+| `0xF9C58E` | alternative variant (used more often) |
 
-Все три работают одинаково: логический номер канала -> таблица
-соответствия по **`0x29DA`** (8 байт на запись, в ОЗУ, заполняется при
-инициализации) -> физический канал -> `0x02A0 + 2*канал`.
+All three work the same way: logical channel number -> mapping table at
+**`0x29DA`** (8 bytes per entry, in RAM, populated during init) ->
+physical channel -> `0x02A0 + 2*channel`.
 
-### Каналов семь (0-6)
+### Seven channels (0-6)
 
-Подтверждено диагностическим обработчиком `0xFB07A4`, который в цикле
-`RW1 = 0..6` читает все каналы и складывает в ответ. Там же рядом
-(`0xFB07ED`) — вариант с чтением одного канала по номеру из подпараметра
-телеграммы, с проверкой `<= 6`.
+Confirmed by diagnostic handler `0xFB07A4`, which loops `RW1 = 0..6`,
+reads all channels, and puts them into the response. Right next to it
+(`0xFB07ED`) is a variant that reads a single channel selected by a
+telegram subparameter, with a `<= 6` check.
 
-Реально используемые в коде каналы: **1, 3, 4, 5, 6**.
+Channels actually used in code: **1, 3, 4, 5, 6**.
 
-| Канал | Кто читает |
+| Channel | Readers |
 |---|---|
 | 1 | `0xFC36BC`, `0xFC36C8`, `0xFC3755` |
 | 3 | `0xFAB4B0`, `0xFBD3B0` |
-| 4 | `0xFAB2B4` (в диагностическом слое) |
+| 4 | `0xFAB2B4` (in the diagnostic layer) |
 | 5 | `0xF9D42A`, `0xF9D434`, `0xF9D4E0`, `0xF9D4EF` |
 | 6 | `0xFBE03A` |
 
-### ⚠️ Какой именно канал — напряжение, НЕ установлено
+### ⚠️ Which specific channel is voltage — NOT yet established
 
-Просмотрел контекст каждого — ни в одном не нашёл однозначного признака
-(например, пересчёта в милливольты, который должен быть, раз
-`STATUS_KLEMMENSPANNUNG` возвращает мВ). Кандидаты по косвенным признакам:
-канал 4 (читается прямо в диагностическом слое `0xFAB2xx`, там же, где
-кодирование и контрольные суммы) и канал 5 (больше всего обращений).
-**Требуется дальнейшая проверка** — либо найти пересчёт в мВ, либо
-эмпирически: подать на приборку разное напряжение и посмотреть, какая
-ячейка `0x02A0+2n` меняется.
+Reviewed the context of each — found no unambiguous marker in any of them
+(for example, conversion to millivolts, which must exist since
+`STATUS_KLEMMENSPANNUNG` returns mV). Candidates by indirect evidence:
+channel 4 (read directly in the diagnostic layer `0xFAB2xx`, alongside
+coding and checksums) and channel 5 (most references). **Needs further
+verification** — either find the conversion to mV, or empirically: apply
+different voltages to the cluster and see which `0x02A0+2n` cell changes.
 
-### Почему это важнее, чем поиск CAN-распаковщика
+### Why this matters more than finding the CAN unpacker
 
-Для цели проекта это **лучше**, чем данные с шины:
-1. Значение уже лежит в ОЗУ приборки в известном месте (`0x02A0+2n`),
-   обновляется аппаратно, без всякой зависимости от CAN.
-2. Есть готовый API (`0xF9C607`) — при патче прошивки его можно вызвать
-   ровно так же, как это делает штатный код.
-3. Не нужно ничего распаковывать и синхронизировать с флагами обновления
-   сообщений.
+For the project's goal this is **better** than bus data:
+1. The value already sits in cluster RAM at a known address
+   (`0x02A0+2n`), updated by hardware with zero dependency on CAN.
+2. There is a ready-made API (`0xF9C607`) — a firmware patch can call it
+   exactly the same way stock code does.
+3. No need to unpack anything or synchronize with message update flags.
 
-Для температуры ОЖ это **не работает** — её приборка своим АЦП не меряет
-(нет ни задания, ни, судя по названиям, подходящего канала), она приходит
-по CAN `0x1D0` от DME. Так что для ОЖ вопрос с распаковщиком остаётся
-открытым, а для **напряжения источник найден**.
+For coolant temperature this **does not apply** — the cluster does not
+measure it with its own ADC (no job, and judging by names, no suitable
+channel); it comes over CAN `0x1D0` from DME. So for coolant temp the
+unpacker question remains open, while for **voltage the source is found**.
 
 
-## ★★★ ОТВЕТ: канал АЦП 1 = напряжение бортсети, значение в мВ по 0x0FA0 (2026-08-04)
+## ★★★ ANSWER: ADC channel 1 = board voltage, value in mV at 0x0FA0 (2026-08-04)
 
-### Доказательство
+### Proof
 
-**1. Линейный пересчёт в милливольты** (`0xFC36E9`):
+**1. Linear conversion to millivolts** (`0xFC36E9`):
 ```
 FC36E9: MOV A, 0x13         ; 19
-FC36EB: MULUW A,RW0         ; 19 * АЦП
+FC36EB: MULUW A,RW0         ; 19 * ADC
 FC36EE: MOVW A, 0x026C      ; 620
 FC36F1: ADDW RW0,A          ; + 620
 ```
-**`мВ = 19 x АЦП + 620`**. При 10-битном АЦП (0-1023) даёт диапазон
-620 мВ ... 20 057 мВ — ровно то, что нужно для измерения бортсети через
-резистивный делитель.
+**`mV = 19 x ADC + 620`**. With a 10-bit ADC (0-1023) that yields a range
+of 620 mV ... 20,057 mV — exactly what you need for measuring board
+voltage through a resistor divider.
 
-**2. Автомобильные пороги с гистерезисом** (`0xFC38E9-0xFC3924`) —
-решающее подтверждение:
+**2. Automotive thresholds with hysteresis** (`0xFC38E9-0xFC3924`) —
+decisive confirmation:
 
-| Условие | Порог | Сброс | Флаг |
+| Condition | Threshold | Reset | Flag |
 |---|---|---|---|
-| Пониженное напряжение | < `0x1D4C` = **7500 мВ** | > `0x1F40` = 8000 мВ | `[0x0FA4]:3` |
-| Повышенное напряжение | > `0x4074` = **16500 мВ** | < `0x3E80` = 16000 мВ | `[0x0FA4]:4` |
+| Undervoltage | < `0x1D4C` = **7500 mV** | > `0x1F40` = 8000 mV | `[0x0FA4]:3` |
+| Overvoltage | > `0x4074` = **16500 mV** | < `0x3E80` = 16000 mV | `[0x0FA4]:4` |
 
-Классические пороги 7,5/8,0 и 16,5/16,0 В с гистерезисом 0,5 В для
-12-вольтовой сети. Никакая другая измеряемая величина такие пороги иметь
-не может.
+Classic 7.5/8.0 and 16.5/16.0 V thresholds with 0.5 V hysteresis for a
+12 V electrical system. No other measured quantity could have such
+thresholds.
 
-### Итоговая карта: где лежит напряжение
+### Summary map: where voltage lives
 
-| Что | Адрес | Формат |
+| Item | Address | Format |
 |---|---|---|
-| сырой отсчёт АЦП | `0x02A0 + 2*физ_канал` | 10 бит (0-1023) |
-| **напряжение, милливольты** | **`0x0FA0`** | **16 бит, готовое значение** |
-| то же, 32-битная версия | `0x0F9C` | 32 бита |
-| состояние конечного автомата | `0x0FA6` | 1..3 |
-| флаг пониженного напряжения | `[0x0FA4]:3` | бит |
-| флаг повышенного напряжения | `[0x0FA4]:4` | бит |
-| логический канал АЦП | **1** | для `read_adc(1)` = `0xF9C607`/`0xF9C58E` |
+| raw ADC reading | `0x02A0 + 2*phys_ch` | 10-bit (0-1023) |
+| **voltage, millivolts** | **`0x0FA0`** | **16-bit, ready value** |
+| same, 32-bit version | `0x0F9C` | 32-bit |
+| state machine state | `0x0FA6` | 1..3 |
+| undervoltage flag | `[0x0FA4]:3` | bit |
+| overvoltage flag | `[0x0FA4]:4` | bit |
+| logical ADC channel | **1** | for `read_adc(1)` = `0xF9C607`/`0xF9C58E` |
 
-Читатели `[0x0FA0]`: `0xFC376D`, `0xFC38E9`, `0xFC38FA`, `0xFC390B`,
+Readers of `[0x0FA0]`: `0xFC376D`, `0xFC38E9`, `0xFC38FA`, `0xFC390B`,
 `0xFC391C`, `0xFCE6AB`.
 
-### Заодно опознан канал 5 = наружная температура (NTC)
+### Also identified: channel 5 = outside temperature (NTC)
 
-Канал 5 (`0xF9D4E0`) прогоняется через таблицы линеаризации
-`0xF8199A` (отсчёты АЦП: 207, 275, 358, 452, 551, 599, 644, 685, 721, 779,
-818, 843) и `0xF819B2` (значения: 1440, 1280, 1120, 960, 800, 720, 640,
-560, 480, 320, 160, 0). Обратная зависимость (значение падает с ростом
-отсчёта) — характерная кривая термистора NTC. Это датчик наружной
-температуры, а не ОЖ.
+Channel 5 (`0xF9D4E0`) runs through linearization tables `0xF8199A` (ADC
+counts: 207, 275, 358, 452, 551, 599, 644, 685, 721, 779, 818, 843) and
+`0xF819B2` (values: 1440, 1280, 1120, 960, 800, 720, 640, 560, 480, 320,
+160, 0). The inverse relationship (value drops as count rises) is the
+characteristic curve of an NTC thermistor. That's the outside temperature
+sensor, not coolant.
 
-### Что это даёт практически
+### What this gives us in practice
 
-Для вывода напряжения на дисплей **больше ничего искать не нужно**:
-готовое значение в милливольтах уже лежит по фиксированному адресу
-`0x0FA0`, обновляется само. При патче прошивки достаточно прочитать это
-слово и передать в уже разобранный конвейер
-(`0xFDC80D` -> число в текст -> отрисовка), ровно как это делает штатный
-код для скорости.
+To display voltage on screen, **nothing more needs to be searched**: the
+ready value in millivolts already sits at the fixed address `0x0FA0`,
+updating automatically. In a firmware patch it's enough to read this word
+and pass it into the already analyzed pipeline
+(`0xFDC80D` -> number-to-text -> render), just like stock code does for
+speed.
 
-Температура ОЖ по-прежнему недоступна изнутри приборки — её нет ни среди
-каналов АЦП (канал 5 это наружная), ни среди диагностических заданий.
-Она приходит только по CAN `0x1D0` от DME, и её распаковщик в прошивке
-пока не найден.
+Coolant temperature is still unavailable from inside the cluster — it's
+neither among the ADC channels (channel 5 is outside temp) nor among the
+diagnostic jobs. It only arrives over CAN `0x1D0` from DME, and its
+unpacker in firmware has not been found yet.
 
+## ★★★ FOUND coolant temperature: raw value at address 0x413A (2026-08-04)
 
-## ★★★ НАЙДЕНА температура ОЖ: сырое значение по адресу 0x413A (2026-08-04)
+Previous attempts searched for the CAN unpacker blindly. This time I searched for the **DBC formula**
+(`raw - 48 = degC`) across all encoding variants, not just
+`SUB A,0x30` — and found it via `SUBW A, 0x0030`.
 
-Прошлые попытки искали распаковщик CAN вслепую. В этот раз искал **формулу
-из DBC** (`raw - 48 = degC`) во всех вариантах кодирования, а не только
-`SUB A,0x30` — и нашёл через `SUBW A, 0x0030`.
-
-### Место применения формулы (0xF9D1BE)
+### Formula application site (0xF9D1BE)
 
 ```
-F9D1B9: BBC [0x28B9]:0, F9D1E1   ; флаг валидности сигнала
-F9D1BE: MOV  A, [0x413A]         ; <<< СЫРОЕ ЗНАЧЕНИЕ
-F9D1C1: SUBW A, 0x0030           ; -48 -> градусы Цельсия
+F9D1B9: BBC [0x28B9]:0, F9D1E1   ; signal validity flag
+F9D1BE: MOV  A, [0x413A]         ; <<< RAW VALUE
+F9D1C1: SUBW A, 0x0030           ; -48 -> degrees Celsius
 F9D1C4: MOVW @RW3-0x04, A
 F9D1CD: MOV  A, [0x413A]
-F9D1D0: CBNE A, 0xFF, ...        ; 0xFF = сигнал недоступен
-F9D1D3: RW2 = 1                  ; флаг "нет данных"
-F9D1DB: CALLP [0xF9CF7E](темп, флаг)
+F9D1D0: CBNE A, 0xFF, ...        ; 0xFF = signal not available
+F9D1D3: RW2 = 1                  ; "no data" flag
+F9D1DB: CALLP [0xF9CF7E](temp, flag)
 ```
 
-**Точное совпадение с DBC**: `TEMP_ENG : 0|8@1+ (1,-48)` формула
-`raw - 48 = degC`, и примечание про `0xFF` = «signal not available».
-Это байт 0 сообщения `0x1D0 EngineData` от DME.
+**Exact match with DBC**: `TEMP_ENG : 0|8@1+ (1,-48)` formula
+`raw - 48 = degC`, and the note about `0xFF` = "signal not available".
+This is byte 0 of message `0x1D0 EngineData` from the DME.
 
-### Карта: где лежит температура ОЖ
+### Map: where coolant temperature lives
 
-| Что | Адрес | Формат |
+| Item | Address | Format |
 |---|---|---|
-| **сырое значение** | **`0x413A`** | 1 байт, `значение - 48 = °C`, `0xFF` = нет данных |
-| флаг валидности | `[0x28B9]:0` | бит |
-| копия для диагностики | `0x12B8` | через обработчик `0xFCDB14` |
-| сброс по таймауту | `0xFB6C45` | пишет 0 при потере сигнала |
+| **raw value** | **`0x413A`** | 1 byte, `value - 48 = °C`, `0xFF` = no data |
+| validity flag | `[0x28B9]:0` | bit |
+| copy for diagnostics | `0x12B8` | via handler `0xFCDB14` |
+| timeout reset | `0xFB6C45` | writes 0 on signal loss |
 
-Читатели: `0xF9D1BE`, `0xF9D1CD` (основной путь), `0xFCDB14`
-(диагностический блок измеряемых величин).
+Readers: `0xF9D1BE`, `0xF9D1CD` (main path), `0xFCDB14`
+(diagnostic measuring-values block).
 
-### Потребитель 0xF9CF7E — масштабирование под стрелку
+### Consumer 0xF9CF7E — scaling for gauge needle
 
 ```
-F9CF80: A = температура
+F9CF80: A = temperature
 F9CF82: ADDW A, 0x0028    ; +40
 F9CF85: LSLW A            ; x2
 F9CF86: MOVW [0x02F4], A
 ```
-`(°C + 40) x 2` — типичное преобразование в положение стрелки/шкалы
-(-40°C -> 0, +100°C -> 280). То есть приборка **уже использует**
-температуру ОЖ внутри себя.
+`(°C + 40) x 2` — a typical conversion to needle/scale position
+(-40°C -> 0, +100°C -> 280). So the cluster **already uses**
+coolant temperature internally.
 
-### Заодно подтверждён канал 5 АЦП
+### ADC channel 5 also confirmed
 
-Обработчик `0xFCDB14` — диспетчер измеряемых величин для диагностики:
-`RW1 == 1` -> читает `[0x413A]` (температура ОЖ),
-`RW1 == 2` -> вызывает `read_adc(5)`.
-Это независимо подтверждает, что **канал 5 АЦП** — отдельная величина
-(наружная температура), а ОЖ приходит по CAN, а не с АЦП.
+Handler `0xFCDB14` is the measuring-values dispatcher for diagnostics:
+`RW1 == 1` -> reads `[0x413A]` (coolant temperature),
+`RW1 == 2` -> calls `read_adc(5)`.
+This independently confirms that **ADC channel 5** is a separate quantity
+(ambient temperature), while coolant temperature arrives over CAN, not from the ADC.
 
-### Что осталось не найдено
+### What remains unfound
 
-Сам код, который **пишет** `0x413A` из приёмного буфера CAN. Прямых записей
-нет (единственная — обнуление по таймауту), значит запись идёт через
-указатель, как и у остальных сигналов и как у применителя кодирования.
-**Для практической цели это не важно**: значение лежит по фиксированному
-адресу, обновляется само, формула известна и совпадает с DBC.
+The exact code that **writes** `0x413A` from the CAN receive buffer. There are no direct writes
+(the only one is the timeout zeroing), so the write goes through a
+pointer, just like the other signals and the coding applicator.
+**For practical purposes this does not matter**: the value sits at a fixed
+address, updates on its own, and the formula is known and matches the DBC.
 
-### ИТОГ: обе величины найдены
+### SUMMARY: both quantities found
 
-| Величина | Адрес | Формула | Источник |
+| Quantity | Address | Formula | Source |
 |---|---|---|---|
-| **Напряжение бортсети** | `0x0FA0` | уже в милливольтах | собственный АЦП, канал 1 |
-| **Температура ОЖ** | `0x413A` | `значение - 48 = °C` | CAN `0x1D0` от DME |
+| **Battery / board voltage** | `0x0FA0` | already in millivolts | internal ADC, channel 1 |
+| **Coolant temperature** | `0x413A` | `value - 48 = °C` | CAN `0x1D0` from DME |
 
-Обе доступны из прошивки по фиксированным адресам. Вместе с ранее
-разобранным конвейером вывода (`0xFDC80D` число-в-текст -> измерение ->
-отрисовка) это полный набор для патча, выводящего любую из них на
-цифровое поле.
+Both are accessible from firmware at fixed addresses. Together with the previously
+analyzed output pipeline (`0xFDC80D` number-to-text -> measure ->
+render), this is the complete set needed for a patch that displays either one in a
+numeric field.
 
-## Куда копать дальше
+## Where to dig next
 
-1. **Проследить путь от `RAM[0x0CF6]` до отрисовки.** Это единственное, чего
-   не хватает для полного доказательства. Читатель один — геттер по
-   `0xFAFEFD`; надо найти, кто вызывает этот геттер и что делает с
-   возвращённым значением. Оттуда — до кода, кладущего пиксели/сегменты.
-2. ~~Понять смысл индекса `RAM[0x0CFD]`~~ — **сделано**, см. выше. Это
-   байт 1 биты 0-1 сообщения `0x1D2`, а не `ShiftLeverMode`. Осталось
-   выяснить, что EGS/DKG туда кладёт физически (снять лог с машины с DKG
-   и посмотреть, меняется ли это поле при смене режима D/S/M).
-3. **Найти код инициализации CAN-контроллера** (регистры сообщений в
-   области I/O), чтобы связать разбор сообщений с конкретными ID из DBC.
-   Поиск ID как констант в данных не работает — см. раздел про DBC.
-4. **Проверить остальные различающиеся таблицы данных.** Инструмент
-   сопоставления таблиц (поиск `ZEXTW; ADDL A,#imm32; MOVL RL2,A`) уже
-   написан по месту — стоит оформить его в отдельный скрипт и прогнать
-   сравнение ВСЕХ таблиц двух семейств, а не только группы индикатора.
-   Тот же приём («у каждой таблицы должна быть пара») может дать и другие
-   различия признаков, в том числе полезные для побочной цели с
-   вольтметром и температурой ОЖ.
-4. Оставшиеся 62 уникальные для семейства функции разобраны только частично
-   (крупнейшая оказалась отключением периферии). Низкий приоритет — поиск
-   по данным оказался продуктивнее.
-5. Дизассемблер: остались недоделанными `0x6E` (блочные пересылки) —
-   только мнемоника. Встречается редко, на выводы не влияет.
-6. **Не пытаться зашить пропатченный образ** через штатную процедуру, пока
-   не решены `AUTHENTISIERUNG` и `FLASH_SIGNATUR_PRUEFEN` (см. HANDOFF).
-   Вся работа пока — чтение и понимание, не модификация.
+1. **Trace the path from `RAM[0x0CF6]` to rendering.** That is the only thing
+   missing for a complete proof. There is a single reader — the getter at
+   `0xFAFEFD`; need to find who calls this getter and what it does with the
+   returned value. From there — down to the code that places pixels/segments.
+2. ~~Understand the meaning of index `RAM[0x0CFD]`~~ — **done**, see above. It is
+   byte 1 bits 0-1 of message `0x1D2`, not `ShiftLeverMode`. What remains is to
+   find out what EGS/DKG physically puts there (capture a log from a car with DKG
+   and check whether this field changes when switching D/S/M mode).
+3. **Find the CAN controller initialization code** (message registers in
+   I/O space) to tie message parsing to specific IDs from the DBC.
+   Searching for IDs as data constants does not work — see the DBC section.
+4. **Check the remaining differing data tables.** The table-matching
+   tool (searching for `ZEXTW; ADDL A,#imm32; MOVL RL2,A`) is already
+   written inline — worth factoring it out into a standalone script and running
+   a comparison of ALL tables across both families, not just the indicator group.
+   The same trick ("every table should have a counterpart") may reveal other
+   feature differences, including ones useful for the side goal with
+   voltmeter and coolant temperature.
+4. The remaining 62 family-unique functions have only been partially analyzed
+   (the largest turned out to be peripheral shutdown). Low priority — data-driven
+   search proved more productive.
+5. Disassembler: `0x6E` (block transfers) is still unfinished —
+   mnemonic only. Rare, does not affect conclusions.
+6. **Do not attempt to flash a patched image** through the standard procedure until
+   `AUTHENTISIERUNG` and `FLASH_SIGNATUR_PRUEFEN` are resolved (see HANDOFF).
+   All work for now is reading and understanding, not modification.
 
-## Можно ли залить 080101DKOML2 вместо 080100HKOML2 (стандартными средствами)
+## Can 080101DKOML2 be flashed in place of 080100HKOML2 (with standard tools)?
 
-Короткий ответ: нет, и упирается это не в одну проверку, а в три независимых.
+Short answer: no, and it hits not one check, but three independent ones.
 
-### 1. Множества номеров железа не пересекаются
+### 1. The hardware-number sets are disjoint
 
-Из `Zusbauvorschrift` (`*.DAT`, формат `ZB-NR,TYP-NR,HW-NR,IX,SW-NR,...`):
+From `Zusbauvorschrift` (`*.DAT`, format `ZB-NR,TYP-NR,HW-NR,IX,SW-NR,...`):
 
 | | HW-NR |
 |---|---|
-| DKOML2 | 9213308A, 9242397A, 9283870A, 9347674A (4 шт., 24 ZB-номера) |
-| HKOML2 | 4256458A, 9119936B, 9130234A, 9147949A, 9168320A, 9242396A, 9260849A, 9280355A, 9283869A, 9316169A (10 шт., 123 ZB-номера) |
+| DKOML2 | 9213308A, 9242397A, 9283870A, 9347674A (4 pcs, 24 ZB numbers) |
+| HKOML2 | 4256458A, 9119936B, 9130234A, 9147949A, 9168320A, 9242396A, 9260849A, 9280355A, 9283869A, 9316169A (10 pcs, 123 ZB numbers) |
 
-Пересечение по HW-NR — пусто. По ZB-NR — пусто. По цепочкам `Hardwarehistorie` (`*.HWH`) — тоже пусто
-(в H идёт 9213307A, в D — 9213308A; соседние номера, но в разных цепочках).
+Intersection by HW-NR is empty. By ZB-NR — empty. By `Hardwarehistorie` chains (`*.HWH`) — also empty
+(H has 9213307A, D has 9213308A; adjacent numbers, but in different chains).
 
-### 2. Связка «железо → прошивка» строго 1:1
+### 2. The "hardware → firmware" mapping is strictly 1:1
 
-На каждый HW-NR ровно один `.0pa` (DKOML2 4/4, HKOML2 9/10 — для 4256458A файла нет).
-`.ipo` у обоих типов — один и тот же флэш-скрипт `08FLASH 8.01`, отличается **один байт**
-(строка типа блока). Среди джобов есть `PhysHwNrLesen`. Порядок такой: WinKFP читает
-физический номер железа из приборки → ищет его в Zusbauvorschrift → номер однозначно
-задаёт файл. Шага «выбрать прошивку» просто нет, обходить нечего.
+There is exactly one `.0pa` per HW-NR (DKOML2 4/4, HKOML2 9/10 — no file for 4256458A).
+Both types share the exact same `.ipo` flash script `08FLASH 8.01`, differing by **one byte**
+(the module-type string). Among the jobs is `PhysHwNrLesen`. The sequence is: WinKFP reads the
+physical hardware number from the cluster → looks it up in Zusbauvorschrift → the number uniquely
+determines the file. There simply is no "pick firmware" step to bypass.
 
-Именно поэтому не работает и «обновление»: `.0ba` — это дельта между двумя версиями ПО
-одной линии (`H01028K_0102FH.0ba` = 01028K → 0102FH, обе DKOML2).
+That is also why an "update" does not work either: a `.0ba` is a delta between two SW versions
+within the same line (`H01028K_0102FH.0ba` = 01028K → 0102FH, both DKOML2).
 
-### 3. У образов разная структура блоков
+### 3. The images have different block structures
 
-| | блоки |
+| | blocks |
 |---|---|
 | DKOML2 | Block 0 `000000-00EFEF` (61424 B) + Block 1 `F80000-FB9FEF` + Block 2 `FBC000-FFBFEF` |
 | HKOML2 | Block 0 `F80000-FB9FEF` + Block 1 `FBC000-FFBFEF` (262064 B) |
 
-У DKOML2 есть **третий блок ~60 КБ по адресу 0x000000**, которого нет ни в одном образе HKOML2;
-за счёт него верхний блок у DKOML2 наоборот меньше (232-247 КБ против 262 КБ). Содержимое
-блока — двоичное, без текста, и различается между версиями DKOML2 (совпадение 82% / 55%),
-то есть это не фиксированная заглушка. **Какому устройству соответствует адрес 0x000000 —
-не установлено**; в 512-КБ окно внутреннего флеша (`F80000-FFFFFF`) он не попадает.
+DKOML2 has a **third block of ~60 KB at address 0x000000**, which does not exist in any HKOML2 image;
+in return, DKOML2's upper block is smaller (232-247 KB vs. 262 KB). The block
+contents are binary, with no text, and differ between DKOML2 versions (82% / 55% match),
+so it is not a fixed stub. **Which device address 0x000000 maps to is
+not established**; it does not fall within the 512 KB internal flash window (`F80000-FFFFFF`).
 
-### Ident-заголовок по адресу 0xF80000
+### Ident header at address 0xF80000
 
 ```
-+0x00  12 байт SW-ID, повторён 3 раза   (напр. "01028K0F120S")
-+0x26  HW-NR в BCD, повторён 3 раза     (напр. 09 21 33 08)
-+0x3B  дискриминатор варианта: DKOML2 = 0xE0, HKOML2 = 0xC0..0xC3
-+0x42  0x08 у DKOML2 и ранних HKOML2, 0x09 у поздних HKOML2
++0x00  12-byte SW-ID, repeated 3 times   (e.g. "01028K0F120S")
++0x26  HW-NR in BCD, repeated 3 times    (e.g. 09 21 33 08)
++0x3B  variant discriminator: DKOML2 = 0xE0, HKOML2 = 0xC0..0xC3
++0x42  0x08 on DKOML2 and early HKOML2, 0x09 on late HKOML2
 ```
 
-### Есть ли «прошивки от M3» для HKOML2
+### Is there an "M3 firmware" for HKOML2?
 
-Нет. В E89 SP-Daten ровно четыре типа приборки: KOMBL2, BKOML2, HKOML2, DKOML2 — это
-уровни оснащения одной платформы, а не модели. Видно по номерам железа, идущими тройками
-подряд: 9242395 (B) / 9242396 (H) / 9242397 (D) и 9283868 / 9283869 / 9283870.
-Отдельного M-типа нет, а связка 1:1 означает, что для конкретной приборки существует
-ровно одна прошивка. Самая свежая в линии HKOML2 — 9316169A, SW `0102JU0F1F0S`.
+No. E89 SP-Daten has exactly four cluster types: KOMBL2, BKOML2, HKOML2, DKOML2 — these are
+trim/equipment tiers of one platform, not models. You can see it in the consecutive triples of
+hardware numbers: 9242395 (B) / 9242396 (H) / 9242397 (D) and 9283868 / 9283869 / 9283870.
+There is no separate M type, and the 1:1 mapping means that for any specific cluster there is
+exactly one firmware. The latest in the HKOML2 line is 9316169A, SW `0102JU0F1F0S`.
 
-## Четыре типа приборки: KOMBL2 / BKOML2 / HKOML2 / DKOML2
+## Four cluster types: KOMBL2 / BKOML2 / HKOML2 / DKOML2
 
-Все замеры — из E89 SP-Daten 69.0 (том впоследствии размонтирован).
+All measurements are from E89 SP-Daten 69.0 (the volume was later unmounted).
 
-### Общая статистика
+### Overall statistics
 
-| тип | .0pa | ZB-номеров | Freikennung | размер | диапазон | дискриминатор 0xF8003B |
+| type | .0pa | ZB numbers | Freikennung | size | range | discriminator 0xF8003B |
 |---|---|---|---|---|---|---|
-| KOMBL2 | 3 | 52 | HD | 359 КБ | F90000-FF9FEF | нет ident-заголовка |
-| BKOML2 | 7 | 91 | RP | 487 КБ | F80000-FFBFEF | 0x80 / 0x81 |
-| HKOML2 | 9 | 123 | RQ | 487 КБ | F80000-FFBFEF | 0xC0..0xC3 |
-| DKOML2 | 4 | 24 | VF | 518-533 КБ | +000000-00EFEF | 0xE0 |
+| KOMBL2 | 3 | 52 | HD | 359 KB | F90000-FF9FEF | no ident header |
+| BKOML2 | 7 | 91 | RP | 487 KB | F80000-FFBFEF | 0x80 / 0x81 |
+| HKOML2 | 9 | 123 | RQ | 487 KB | F80000-FFBFEF | 0xC0..0xC3 |
+| DKOML2 | 4 | 24 | VF | 518-533 KB | +000000-00EFEF | 0xE0 |
 
-### KOMBL2 — предыдущее поколение, не вариант
+### KOMBL2 — previous generation, not a variant
 
-Отличается не оснащением, а платформой:
-- номера железа из старой серии 69xxxxx (6974729A, 6984991A, 6984992A), в `.HIS`
-  предшественники 693xxxx-696xxxx — самые ранние в наборе;
-- другая карта памяти: F90000-FF9FEF вместо F80000-FFBFEF;
-- **нет ident-заголовка по 0xF80000** (ни SW-ID, ни BCD-номера железа, ни дискриминатора);
-- таблица символов передач короткая, 37 байт против 61: только ` 1234567` + `PRPN NND` + `SM` + `C`,
-  **без `<>`** (индикатор ручного режима вверх/вниз) и **без `123456789`** (9 ступеней).
+It differs by platform, not equipment level:
+- hardware numbers from the old 69xxxxx series (6974729A, 6984991A, 6984992A), with predecessors
+  693xxxx-696xxxx in `.HIS` — the earliest in the set;
+- different memory map: F90000-FF9FEF instead of F80000-FFBFEF;
+- **no ident header at 0xF80000** (no SW-ID, no BCD hardware number, no discriminator);
+- short gear-symbol table, 37 bytes vs. 61: only ` 1234567` + `PRPN NND` + `SM` + `C`,
+  **without `<>`** (manual-mode up/down indicator) and **without `123456789`** (9 gears).
 
-То есть KOMBL2 знает максимум 7 передач и не умеет ручной режим; B/H/D знают 9.
+So KOMBL2 knows at most 7 gears and cannot do manual mode; B/H/D know 9.
 
-### B / H / D — три уровня одной платформы, выпускались параллельно
+### B / H / D — three tiers of one platform, released in parallel
 
-Номера железа идут тройками подряд, с совпадающими датами выпуска в заголовке:
+Hardware numbers come in consecutive triples with matching release dates in the header:
 
 ```
 9242395 (B) / 9242396 (H) / 9242397 (D)
@@ -3121,72 +3127,72 @@ F9CF86: MOVW [0x02F4], A
 9316168 (B) / 9316169 (H) /    --
 ```
 
-Дискриминатор 0xF8003B — накопительная маска старших бит: B=0x80 (1000____),
-H=0xC0 (1100____), D=0xE0 (1110____). Младшие биты гуляют внутри семейства = ревизия.
+Discriminator 0xF8003B is a cumulative upper-bit mask: B=0x80 (1000____),
+H=0xC0 (1100____), D=0xE0 (1110____). Lower bits vary within a family = revision.
 
-Кодировка у всех общая — один набор `KMBI_PL2.C05..C09`. Значит различия
-не кодируемые, а зашиты в прошивку/железо.
+All share the same coding — a single `KMBI_PL2.C05..C09` set. So the differences
+are not codable; they are baked into firmware/hardware.
 
-Линии версий ПО: B и H идут в одном поезде релизов с соседними кодами
-(`0631I4`→`0632JT` у B, `0101I5`→`0102JU` у H), D отдельно (`01028K`→`0102FH`).
-При этом префикс `0101/0102` общий у H и D, а у B — `0631/0632`.
+SW version lines: B and H ride the same release train with adjacent codes
+(`0631I4`→`0632JT` on B, `0101I5`→`0102JU` on H), while D is separate (`01028K`→`0102FH`).
+At the same time, the `0101/0102` prefix is shared between H and D, while B uses `0631/0632`.
 
-### Рамка вокруг буквы передачи — расширение прежней находки
+### Box/frame around the gear letter — extending the previous finding
 
-4 байта атрибутов лежат непосредственно **перед** таблицей символов (по `таблица-4`).
-Проверено по всем 23 прошивкам:
+4 attribute bytes sit immediately **before** the symbol table (at `table-4`).
+Verified across all 23 firmwares:
 
-| тип | атрибуты | код-обращение (ADDL A,#таблица-4) |
+| type | attributes | code reference (ADDL A,#table-4) |
 |---|---|---|
-| DKOML2 | `01 02 01 01` — 4/4 | есть, 4/4 |
-| BKOML2 | `01 02 00 00` — 4/7 (поздние) | есть, 4/7 |
-| HKOML2 | `00 00 00 ff` — 9/9, инертно | **нет, 0/9** |
-| KOMBL2 | нет (старый формат таблицы) | — |
+| DKOML2 | `01 02 01 01` — 4/4 | yes, 4/4 |
+| BKOML2 | `01 02 00 00` — 4/7 (late) | yes, 4/7 |
+| HKOML2 | `00 00 00 ff` — 9/9, inert | **no, 0/9** |
+| KOMBL2 | none (old table format) | — |
 
-Значение != 0 → рамка рисуется. Отсюда:
-- **DKOML2 рисует рамку во всех четырёх режимах селектора** (потому и всегда, независимо
-  от того, какая коробка реально стоит);
-- **BKOML2 рисует её только в режимах 0 и 1**, в 2 и 3 — нет;
-- **HKOML2 не рисует никогда** — таблица инертна, а кода, который её читает, просто нет.
+Value != 0 → frame is drawn. Hence:
+- **DKOML2 draws the frame in all four selector modes** (which is why it is always there, regardless
+  of which transmission is actually installed);
+- **BKOML2 draws it only in modes 0 and 1**, not in 2 and 3;
+- **HKOML2 never draws it** — the table is inert, and the code that reads it simply does not exist.
 
-Ранние BKOML2 (9110275A со старой 37-байтовой таблицей; 9122593A и 9141489A с нулевыми
-атрибутами) рамку не рисуют — фича появилась в этой линии не сразу.
+Early BKOML2 units (9110275A with the old 37-byte table; 9122593A and 9141489A with zero
+attributes) do not draw the frame — the feature appeared partway through that line.
 
-### Главное отличие DKOML2 — лишние ~60 КБ кода
+### Main difference in DKOML2 — an extra ~60 KB of code
 
-Block 0 по адресу `000000-00EFEF` (61424 B) есть у всех 4 DKOML2 и отсутствует у всех
-остальных. Проверено дизассемблером — **это настоящий код F2MC-16LX**:
+Block 0 at address `000000-00EFEF` (61424 B) is present in all 4 DKOML2 images and absent in all
+others. Checked with the disassembler — **it is real F2MC-16LX code**:
 
-| регион (DKOML2 9283870A) | покрытие рекурсивным обходом |
+| region (DKOML2 9283870A) | recursive-traversal coverage |
 |---|---|
 | Block 0 (000000) | **67.4 %** |
-| контроль, заведомо код FA0000 | 63.5 % |
-| контроль, область данных F80000 | 30.3 % |
+| control, known code FA0000 | 63.5 % |
+| control, data region F80000 | 30.3 % |
 
-Содержимое версионное (совпадение между версиями DKOML2 82 % и 55 %), без текста,
-начинается с таблицы 16-битных указателей в диапазон 0x55xx-0x56xx — то есть
-самодостаточно внутри собственного банка. За счёт него верхний блок у DKOML2 наоборот
-меньше (232-247 КБ против 262 КБ у HKOML2).
+Contents are version-specific (82 % and 55 % match between DKOML2 versions), without text,
+and begin with a table of 16-bit pointers into the 0x55xx-0x56xx range — i.e.,
+self-contained within its own bank. In return, DKOML2's upper block is
+smaller (232-247 KB vs. 262 KB on HKOML2).
 
-**Чему соответствует адрес 0x000000 — не установлено.** В 512-КБ окно внутреннего
-флеша (F80000-FFFFFF) он не попадает.
+**What address 0x000000 maps to is not established.** It does not fall within the 512 KB
+internal flash window (F80000-FFFFFF).
 
-### Чего сделать не успел
+### What I did not get to finish
 
-Сигнатурное сравнение всех четырёх семейств (насколько D ближе к H, чем к B) —
-внешний том с BKOML2/KOMBL2 размонтировался. Локально остались только D и H.
-Единицы измерения (km/h, mph, l/100, mpg, km/l, l/h) у всех четырёх идентичны —
-не различитель.
+Signature comparison of all four families (how much closer D is to H than to B) —
+the external volume with BKOML2/KOMBL2 unmounted. Only D and H remained locally.
+Measurement units (km/h, mph, l/100, mpg, km/l, l/h) are identical across all four —
+not a discriminator.
 
-### Сигнатурное сравнение четырёх семейств (досчитано)
+### Signature comparison of the four families (completed)
 
-15 сборок: KOMBL2 ×3, BKOML2 ×4, HKOML2 ×4, DKOML2 ×4. Функция сводится к
-mnemonic-сигнатуре без операндов (устойчива к перелинковке), сравниваются множества.
+15 builds: KOMBL2 ×3, BKOML2 ×4, HKOML2 ×4, DKOML2 ×4. Each function is reduced to an
+operand-free mnemonic signature (stable across relinking), and the sets are compared.
 
-Контроль (внутри семейства) — все высокие, значит сравнение осмысленно:
+Within-family controls are all high, so the comparison is meaningful:
 KOMBL2 0.692, BKOML2 0.753, HKOML2 0.851, DKOML2 0.799.
 
-Матрица средних Jaccard:
+Mean Jaccard matrix:
 
 ```
            KOMBL2   BKOML2   HKOML2   DKOML2
@@ -3196,426 +3202,420 @@ HKOML2      0.157    0.232    0.851    0.572
 DKOML2      0.164    0.238    0.572    0.799
 ```
 
-Различающие сигнатуры (во всех сборках одного, ни в одной другого):
+Discriminating signatures (in all builds of one, in none of the other):
 - DKOML2 vs HKOML2: 190 / 172
 - BKOML2 vs (HKOML2+DKOML2): 447 / 440
 - KOMBL2 vs BKOML2: 269
 
-**Вывод, отменяющий прежнюю трактовку.** Накопительная маска 0x80/0xC0/0xE0 реальна,
-но линейной лестницы «B < H < D» в коде НЕТ. Есть две линии:
+**Conclusion, overturning the previous interpretation.** The cumulative mask 0x80/0xC0/0xE0 is real,
+but there is NO linear "B < H < D" ladder in the code. There are two lines:
 
 ```
-  KOMBL2 ──0.347── BKOML2          (низкая линия)
-  HKOML2 ──0.572── DKOML2          (высокая линия)
-       между линиями: 0.157-0.238
+  KOMBL2 ──0.347── BKOML2          (low line)
+  HKOML2 ──0.572── DKOML2          (high line)
+       between lines: 0.157-0.238
 ```
 
-- H и D — ближайшая пара во всём наборе (0.572), одна кодовая база, две ветки.
-  Подтверждается общим префиксом SW-ID `0101/0102`.
-- B почти равноудалён от H (0.232) и от D (0.238) — то есть он не «между» ними,
-  а сбоку. Своя кодовая база с префиксом `0631/0632`.
-- B ближе всего к KOMBL2 (0.347) — низкая линия перенесена со старой платформы
-  на новую карту памяти (у B она уже новая, F80000-FFBFEF, как у H/D).
+- H and D are the closest pair in the whole set (0.572): one codebase, two branches.
+  Confirmed by the shared SW-ID prefix `0101/0102`.
+- B is nearly equidistant from H (0.232) and D (0.238) — i.e., it is not "between" them,
+  but off to the side. Its own codebase with prefix `0631/0632`.
+- B is closest to KOMBL2 (0.347) — the low line was ported from the old platform
+  to the new memory map (B already uses the new one, F80000-FFBFEF, like H/D).
 
-Это снимает аномалию из прошлого шага: рамку рисует B, но не рисует H не потому,
-что иерархия странная, а потому что B — вообще другая кодовая база.
+This resolves the anomaly from the previous step: B draws the frame while H does not, not because
+the hierarchy is strange, but because B is a completely different codebase.
 
-**Независимое подтверждение блока 0x000000 у DKOML2.** Детектор кодовых блоков в
-`f2mc_batch.py` (энтропия > 6.3 + автокорреляция по шагу 16 < 0.15, дизассемблер не
-участвует) выделил блок `000000-004000` у всех 4 DKOML2 и ни у одной из 11 остальных
-сборок. Это второй независимый метод после рекурсивного обхода.
+**Independent confirmation of block 0x000000 on DKOML2.** The code-block detector in
+`f2mc_batch.py` (entropy > 6.3 + lag-16 autocorrelation < 0.15, without invoking the disassembler)
+flagged block `000000-004000` in all 4 DKOML2 builds and in none of the other 11
+builds. This is a second independent method after recursive traversal.
 
-## Что такое Block 0 у DKOML2 (адрес 0x000000-0x00EFEF, 61424 B)
+## What DKOML2 Block 0 is (address 0x000000-0x00EFEF, 61424 B)
 
-### ИСПРАВЛЕНИЕ прежнего вывода
+### CORRECTION to the previous conclusion
 
-Ранее в этих заметках записано, что Block 0 — «настоящий код F2MC-16LX», и что это
-подтверждено двумя независимыми методами. **Это неверно, и методы не были независимы.**
+Earlier in these notes it was recorded that Block 0 is "real F2MC-16LX code", and that this was
+confirmed by two independent methods. **That is wrong, and the methods were not independent.**
 
-Оба опирались на одну и ту же величину — энтропию:
-- «покрытие 67.4 % рекурсивным обходом» завышено, потому что длинные прогоны
-  байта-заполнителя `FE` (31 % блока) декодируются в цепочки формально валидных команд;
-- детектор кодовых блоков в `f2mc_batch.py` — это буквально порог по энтропии (> 6.3),
-  и участок 0x0000-0x4000 с 6.78 его проходит.
+Both relied on the same quantity — entropy:
+- the "67.4 % recursive-traversal coverage" is inflated because long runs of
+  padding byte `FE` (31 % of the block) decode into chains of formally valid instructions;
+- the code-block detector in `f2mc_batch.py` is literally an entropy threshold (> 6.3),
+  and the region 0x0000-0x4000 at 6.78 passes it.
 
-Решающий тест, которого не хватало, — корреляция байтовых гистограмм:
+The decisive test that was missing is byte-histogram correlation:
 
-| | vs код F2MC |
+| | vs F2MC code |
 |---|---|
-| код DKOML2 FA0000 ↔ код HKOML2 FA0000 | **0.836-0.906** |
-| код DKOML2 FA0000 ↔ код DKOML2 FD0000 | 0.702 |
-| **Block0 ↔ любой код F2MC** | **0.098-0.220** |
-| Block0 (0x4000-0x8000) ↔ область данных F81000 | 0.773 |
+| DKOML2 code FA0000 ↔ HKOML2 code FA0000 | **0.836-0.906** |
+| DKOML2 code FA0000 ↔ DKOML2 code FD0000 | 0.702 |
+| **Block0 ↔ any F2MC code** | **0.098-0.220** |
+| Block0 (0x4000-0x8000) ↔ data region F81000 | 0.773 |
 
-Ни одно побайтовое преобразование не восстанавливает F2MC: перебраны все 256 ключей XOR,
-реверс бит и обмен ниббл — лучший результат 0.324 (XOR 01) против 0.906 у настоящего
-кода F2MC из другого семейства. Значит это не F2MC и не F2MC под обфускацией.
+No byte-wise transform recovers F2MC: all 256 XOR keys, bit reversal, and nibble swap were
+tested — best result 0.324 (XOR 01) vs. 0.906 for real F2MC code
+from another family. So it is neither F2MC nor obfuscated F2MC.
 
-### Фактическая раскладка блока
+### Actual layout of the block
 
 ```
-0x0000-0x0004   заголовок 0f 0a fe fe
-0x0004-0x0040   таблица из 30 16-битных записей: дефолт 0x5644 (28 раз)
-                + 11 конкретных (0x55B3, 0x55BD, 0x55C7, ... 0x561C, шаг 10)
-0x0000-0x6000   24 КБ уникального содержимого, энтропия 6.19-6.87,
-                НОЛЬ совпадений с основной прошивкой
-0x6000-0xA000   16 КБ данных, энтропия 2.49-4.55,
-                45-96 % кусков присутствуют и в основной прошивке DKOML2
-0xA000-0xEFEF   заполнитель FE (пусто)
+0x0000-0x0004   header 0f 0a fe fe
+0x0004-0x0040   table of 30 16-bit entries: default 0x5644 (28 times)
+                + 11 specific entries (0x55B3, 0x55BD, 0x55C7, ... 0x561C, stride 10)
+0x0000-0x6000   24 KB of unique content, entropy 6.19-6.87,
+                ZERO matches with the main firmware
+0x6000-0xA000   16 KB of data, entropy 2.49-4.55,
+                45-96 % of chunks also present in the main DKOML2 firmware
+0xA000-0xEFEF   FE padding (empty)
 ```
 
-Трамплины: 9 вхождений шаблона `b1 b7 81 4c 9a <2 байта> 9b ec 55` ровно по адресам из
-головной таблицы. Фиксированная обвязка + переменный 16-битный адрес; все переменные
-значения (0x19F1, 0x19E7, 0x1923, 0x1904, 0x415A, 0x321D, 0x40F0, 0x3906, 0x0CE0)
-лежат внутри уникальных 24 КБ. Классическая связка «вектор → трамплин → обработчик».
+Trampolines: 9 occurrences of the pattern `b1 b7 81 4c 9a <2 bytes> 9b ec 55` at the exact addresses
+from the header table. Fixed wrapper + variable 16-bit address; all variable
+values (0x19F1, 0x19E7, 0x1923, 0x1904, 0x415A, 0x321D, 0x40F0, 0x3906, 0x0CE0)
+lie inside the unique 24 KB. Classic "vector → trampoline → handler" linkage.
 
-### Что это, по совокупности признаков
+### What it is, based on the combined evidence
 
-Признаки исполняемого кода: энтропия 6.88 (у кода F2MC 6.99, у областей данных 4.8-5.2);
-задействованы все 256 значений байта, максимальная частота ~5 % — та же форма, что у кода;
-таблица векторов с дефолтным обработчиком и трамплинами. Фиксированной разрядности нет
-(энтропия по позициям mod 2 и mod 4 одинакова) — набор команд переменной длины.
-Доля повторяющихся 8-байтовых мотивов 21.8 % против 45.8 % у кода F2MC.
+Signs of executable code: entropy 6.88 (F2MC code is 6.99, data regions are 4.8-5.2);
+all 256 byte values used, max frequency ~5 % — the same shape as code;
+vector table with a default handler and trampolines. No fixed instruction width
+(entropy by position mod 2 and mod 4 is identical) — variable-length instruction set.
+Share of repeated 8-byte motifs is 21.8 % vs. 45.8 % for F2MC code.
 
-Вывод: **это прошивка второго процессора на плате DKOML2**, с архитектурой, отличной от
-F2MC-16LX, плюс ~16 КБ данных, общих с основной прошивкой. Какой именно это процессор —
-**не установлено**; не отрицаю и того, что это может оказаться структурированными данными
-неизвестного формата, хотя таблица векторов с трамплинами говорит против.
+Conclusion: **this is firmware for a second processor on the DKOML2 board**, with an architecture
+other than F2MC-16LX, plus ~16 KB of data shared with the main firmware. Which processor exactly is
+**not established**; I do not rule out that it could be structured data of an
+unknown format, although the vector table with trampolines argues against that.
 
-Блок присутствует у всех 4 сборок DKOML2 и отсутствует у всех 11 проверенных сборок
-BKOML2 / HKOML2 / KOMBL2. Между версиями DKOML2 содержимое меняется (совпадение 82 % и 55 %).
+The block is present in all 4 DKOML2 builds and absent in all 11 checked builds of
+BKOML2 / HKOML2 / KOMBL2. Its content changes between DKOML2 versions (82 % and 55 % match).
 
 ---
 
-## 2026-10-08: разведка графического движка — разрядность пикселя и шаг строки (разрешение LCD)
+## 2026-10-08: graphics engine recon — pixel depth and row stride (LCD resolution)
 
-**Запрос:** есть ли в прошивке реальные числовые константы разрешения
-экрана (а не визуальная оценка "крупный/мелкий растр" из §2
-`BMW_KOMBI_PL2_RESEARCH.md`)? Раз прошивка сама знает, куда позиционировать
-элементы — значит, должна быть вычисляемая константа.
+**Question:** are there real numeric screen-resolution constants in the firmware
+(rather than the visual "coarse/fine raster" estimate from §2 of
+`BMW_KOMBI_PL2_RESEARCH.md`)? Since the firmware itself knows where to position
+elements, there should be a computable constant.
 
-**Метод:** дизассемблирование `9283870A.0pa` (DKOML2, HW 09) вокруг уже
-известных точек входа графики (`0xFDBE94`/`0xFDBED7` — линии рамки
-передачи, см. выше) — прослежены вызовы вглубь до низкоуровневых примитивов.
+**Method:** disassembly of `9283870A.0pa` (DKOML2, HW 09) around already
+known graphics entry points (`0xFDBE94`/`0xFDBED7` — gear-frame
+lines, see above) — calls traced down to low-level primitives.
 
-### Цепочка вызовов (подтверждено дизассемблером)
+### Call chain (confirmed by disassembly)
 
 ```
-0xFE616F  рендер рамки/виджета передачи (вызывающая сторона,
-          пушит буквальные координаты 0x16..0x28 — координаты ВНУТРИ
-          виджета, не экрана целиком)
-  -> 0xFDDCB2   fill-rect(x1,y1,x2,y2): клиппинг (x1>x2 / y1>y2 -> выход),
-                абсолютные координаты = (x,y) + окно-смещение [0x1542]/[0x1544],
-                считает w=x2-x1+1, h=y2-y1+1
-    -> 0xFED9D3   низкоуровневый блиттер:
-         RW4 = CALLP[0xFEE3F9]             ; RW4 = 4   <- КОНСТАНТА, см. ниже
-         RW1 = 8 / RW4                     ; = 2 (пикселей на байт при 4 бит/пикс.)
-         A = 0x50                          ; = 80 (десятичное)
+0xFE616F  gear frame/widget renderer (caller;
+          pushes literal coordinates 0x16..0x28 — coordinates INSIDE
+          the widget, not the whole screen)
+  -> 0xFDDCB2   fill-rect(x1,y1,x2,y2): clipping (x1>x2 / y1>y2 -> exit),
+                absolute coords = (x,y) + window offset [0x1542]/[0x1544],
+                computes w=x2-x1+1, h=y2-y1+1
+    -> 0xFED9D3   low-level blitter:
+         RW4 = CALLP[0xFEE3F9]             ; RW4 = 4   <- CONSTANT, see below
+         RW1 = 8 / RW4                     ; = 2 (pixels per byte at 4 bpp)
+         A = 0x50                          ; = 80 (decimal)
          RW0 = A * RW1                     ; = 160
-         if (переданная ширина RW2 > RW0): RW2 = RW0   ; КЛИПП ПО МАКСИМУМУ 160
+         if (passed width RW2 > RW0): RW2 = RW0   ; CLIP TO MAXIMUM 160
 ```
 
-### Подтверждённые факты
+### Confirmed facts
 
-1. **`0xFEE3F9` — функция из двух инструкций, возвращает константу `4`**
-   (`MOVN A,#4; RETP`), безусловно, без ветвлений. Используется как
-   "бит на пиксель" в блиттере. **Вывод: экран не 1-битный монохромный,
-   а минимум 4 бита на пиксель (16 уровней яркости)** — это объясняет,
-   почему цифры на реальных фото щитка выглядят с "гладкими" скруглёнными
-   штрихами (см. `~/Work/Develop/BMW/рендеры/*.jpg`,
-   zoom-кропы времени этой сессии), а не одноцветными зубчатыми блоками:
-   это настоящее аппаратное сглаживание по яркости, а не камера или дефект
-   фото.
-2. **Непосредственно перед вызовом низкоуровневого закрашивания
-   (`0xFED9D3`) ширина клиппится константой `0x50` (80, десятичное),
-   умноженной на пикселей-на-байт (2 при 4bpp) = 160.** Это **верхняя
-   граница адресуемой ширины строки** в упаковке 4 бита/пиксель, т.е.
-   `80 байт/строку × 2 пикс./байт = 160 адресуемых 4-битных пикселей
-   на строку`.
+1. **`0xFEE3F9` is a two-instruction function returning the constant `4`**
+   (`MOVN A,#4; RETP`), unconditionally, with no branches. Used as
+   "bits per pixel" in the blitter. **Conclusion: the screen is not 1-bit monochrome,
+   but at least 4 bits per pixel (16 brightness levels)** — this explains
+   why digits on real cluster photos appear with "smooth" rounded
+   strokes (see `~/Work/Develop/BMW/рендеры/*.jpg`,
+   zoom crops from this session), rather than single-color jagged blocks:
+   it is real hardware brightness anti-aliasing, not a camera or photo
+   artifact.
+2. **Immediately before calling the low-level fill
+   (`0xFED9D3`), width is clipped to the constant `0x50` (80, decimal),
+   multiplied by pixels-per-byte (2 at 4bpp) = 160.** That is the **upper
+   bound of addressable row width** in 4 bits/pixel packing, i.e.,
+   `80 bytes/row × 2 px/byte = 160 addressable 4-bit pixels
+   per row`.
 
-### Что это ЕЩЁ НЕ доказывает
+### What this does NOT prove yet
 
-- **160 — это ёмкость адресации (аппаратный потолок), не обязательно
-  видимая ширина экрана.** У чип-контроллеров сегментных LCD типично
-  адресное пространство шире реально разведённых на стекло сегментов
-  (запас под варианты модулей на одном чипе). Не исключено, что реально
-  видимых столбцов меньше 160.
-- **Высота (число строк) этим методом не найдена.** В отличие от ширины,
-  для высоты в `0xFED9D3` аналогичного клиппинга константой не обнаружено
-  в разобранном участке — либо он в другом месте, либо высота не
-  аппаратно ограничена тем же способом (посимвольная адресация без
-  упаковки в байт, как у ширины).
-- Попытка найти **самый внешний** вызов "установить окно = весь экран"
-  (который должен стоять в коде инициализации дисплея/вектора сброса и
-  содержать буквальные ширину/высоту экрана как константы) не завершена:
-  найдена функция инициализации clip-стека по умолчанию (`0xFDDA20`),
-  но она устанавливает **безразмерный** диапазон `[0x2934]=0x00000000`,
-  `[0x2938]=0xFFFFFFFF` (т.е. "без ограничения", а не размер экрана) —
-  значит, реальный размер экрана задаётся ПОЗЖЕ, отдельным вызовом,
-  который пока не локализован. Это логичное продолжение задачи, если
-  решим копать дальше: искать код инициализации LCD-контроллера
-  (вероятно, рядом с вектором сброса/ранней инициализацией железа, ещё не
-  пройдено от начала).
+- **160 is the addressing capacity (hardware ceiling), not necessarily the
+  visible screen width.** Segment LCD controller chips typically have an
+  address space wider than the segments actually routed to the glass
+  (headroom for module variants on the same chip). It is possible that fewer
+  than 160 columns are physically visible.
+- **Height (row count) was not found by this method.** Unlike width,
+  no analogous constant clip for height was found in `0xFED9D3`
+  within the analyzed section — either it is elsewhere, or height is not
+  hardware-limited the same way (per-character/row addressing without
+  byte packing like width).
+- The attempt to find the **outermost** "set window = full screen" call
+  (which should live in display initialization / reset vector code and
+  contain literal screen width/height as constants) is incomplete:
+  the default clip-stack initialization function (`0xFDDA20`) was found,
+  but it sets an **unbounded** range `[0x2934]=0x00000000`,
+  `[0x2938]=0xFFFFFFFF` (i.e., "no limit", not the screen size) —
+  so the real screen size is set LATER, by a separate call
+  that has not yet been located. That is the logical follow-up if
+  we keep digging: look for LCD controller initialization code
+  (likely near the reset vector / early hardware init, not yet
+  traced from the start).
 
-### Практический вывод для эмулятора
+### Practical takeaway for the emulator
 
-`tools/ui_simulator/index.html` НЕ обновлён на жёсткое число "160" —
-это была бы подмена одной неподтверждённой догадки другой
-(160 — верхняя граница адресации, не доказанная видимая ширина). В UI
-эмулятора оставлено явное "нет ROM-подтверждённого разрешения", но
-добавлено **подтверждённое дизассемблером** знание про 4 бита на пиксель
-(16 уровней яркости) — это уже можно использовать для будущей доработки
-рендера (полутона на гранях символов), если понадобится точнее повторить
-внешний вид реального экрана.
+`tools/ui_simulator/index.html` was NOT updated to a hard-coded "160" —
+that would just replace one unconfirmed guess with another
+(160 is the upper addressing bound, not the proven visible width). The emulator
+UI keeps the explicit "no ROM-confirmed resolution" label, while
+adding the **disassembler-confirmed** fact of 4 bits per pixel
+(16 brightness levels) — which can already be used for future renderer
+improvements (halftones on character edges) if we need to match the
+appearance of the real screen more closely.
 
-**Следующий шаг, если продолжать:** найти код инициализации LCD-контроллера
-(после сброса, до первой отрисовки) — именно там обычно лежат буквальные
-ширина/высота экрана как константы, передаваемые в "установить активную
-область" вызов контроллера дисплея.
+**Next step, if continuing:** find the LCD controller initialization code
+(after reset, before the first draw) — that is where literal
+screen width/height constants are usually passed to the display controller's
+"set active area" call.
 
-## 2026-10-08 (продолжение): попытка дойти до вектора сброса — три новых факта, разрешение всё ещё не найдено
+## 2026-10-08 (continued): attempt to reach the reset vector — three new facts, resolution still not found
 
-Продолжили с того же файла (`local-firmware/9283870A.0pa`, DKOML2), искали
-буквально код инициализации железа от вектора сброса. Итог честно: **точное
-разрешение экрана по-прежнему не найдено**, но попутно всплыли три новых
-факта, которых не было в предыдущей записи.
+Continued from the same file (`local-firmware/9283870A.0pa`, DKOML2), looking
+literally for hardware initialization code starting from the reset vector. Honest
+summary: **the exact screen resolution is still not found**, but along the way
+three new facts surfaced that were not in the previous entry.
 
-### Факт 1 (подтверждено): реальная таблица векторов прерываний МСК — 0xFFBF00-0xFFBFFF, а не 0xFFFF00-0xFFFFFF
+### Fact 1 (confirmed): the MCU's actual interrupt vector table is 0xFFBF00-0xFFBFFF, not 0xFFFF00-0xFFFFFF
 
-Полный линейный дамп `/tmp/flat.bin` (0xF80000-0xFFFFFF) показывает, что
-**последний непустой (не 0xFF) байт прошивки — 0xFFBFEF**, дальше до
-0xFFFFFF идёт чистое стирание флеша. Это совпадает с уже задокументированной
-строкой таблицы в начале этого файла ("BKOML2/HKOML2: F80000-FFBFEF") — но
-здесь то же самое эмпирически подтверждено и для DKOML2 9283870A
-(дисассемблер, не предположение).
+The full linear dump `/tmp/flat.bin` (0xF80000-0xFFFFFF) shows that **the last
+non-empty (non-0xFF) byte of the firmware is 0xFFBFEF**; everything from there
+to 0xFFFFFF is pure erased flash. This matches the already documented table row
+at the top of this file ("BKOML2/HKOML2: F80000-FFBFEF") — but here the same
+thing is empirically confirmed for DKOML2 9283870A as well (disassembler, not
+assumption).
 
-Байты 0xFFBF00-0xFFBFFF (256 байт, ровно 64 записи по 4 байта) при разборе
-как 24-битные LE-адреса (3 байта адреса + 1 резервный `0x00`) дают
-осмысленную картину: ~54 записи — одинаковый "адрес-заглушка" `0xFBFFE7`
-(и один раз `0xFBFFE1`), а ~10 записей — реальные обработчики в узком
-диапазоне `0xFEF00C`-`0xFEF0C0`. Дизассемблирование по этим "реальным"
-адресам подтверждает: это настоящий код прерываний, не мусор — каждый
-начинается одним и тем же шаблоном-обёрткой:
+When bytes 0xFFBF00-0xFFBFFF (256 bytes, exactly 64 entries of 4 bytes each) are
+parsed as 24-bit LE addresses (3 address bytes + 1 reserved `0x00`), they form
+a meaningful picture: ~54 entries are the same "stub address" `0xFBFFE7` (and
+once `0xFBFFE1`), while ~10 entries are real handlers in the narrow range
+`0xFEF00C`-`0xFEF0C0`. Disassembling at those "real" addresses confirms this is
+genuine interrupt code, not garbage — each starts with the same wrapper template:
 
 ```
 MOV RP, <bank>
 LINK 0x00
-INC [0x242C]      ; счётчик вложенности прерываний (реентрантность)
-CALLP [реальный_обработчик]
+INC [0x242C]      ; interrupt nesting counter (reentrancy)
+CALLP [real_handler]
 DEC [0x242C]
 UNLINK
 RETI
 ```
 
-Это **новый факт, не задокументированный ранее** (в предыдущей записи этого
-файла говорилось только о таблице `0xF83912` для EEPROM-дескрипторов и о
-векторе ресет НЕ упоминалось вовсе). Однако последняя запись таблицы
-(0xFFBFFC, "вектор #0" по конвенции F2MC-16LX) ведёт на `0xFEF00C` — и этот
-адрес дизассемблируется как **обработчик прерывания, заканчивающийся
-`RETI`**, а не как код ресета (который не возвращается). Значит это НЕ
-вектор сброса, а обычное периферийное прерывание — настоящий вектор сброса
-в этом файле не определён (область, где физически должен быть он у полного
-16-мегабайтного адресного пространства F2MC, 0xFFFFFC, в этом `.0pa`
-целиком стёрта/не запрограммирована). Вывод: **либо реальный ресет-вектор
-МК лежит в отдельной от калибровочного файла области (масковый
-загрузчик/другой банк), либо прошивка переключает базу таблицы векторов
-(регистр INTB у F2MC-16LX) во время выполнения**, и до "самого начала"
-штатным дизассемблированием из этого файла добраться нельзя. Трассировку
-от истинного ресет-вектора пришлось прекратить на этом месте — технически
-тупик при имеющихся файлах.
+This is a **new fact, not previously documented** (the previous entry in this
+file only discussed the `0xF83912` table for EEPROM descriptors and did not
+mention the reset vector at all). However, the last entry of the table
+(0xFFBFFC, "vector #0" by F2MC-16LX convention) points to `0xFEF00C` — and that
+address disassembles as **an interrupt handler ending in `RETI`**, not as reset
+code (which does not return). That means this is NOT the reset vector, just a
+regular peripheral interrupt — the true reset vector is not defined in this file
+(the region where it must physically reside in the full 16 MB F2MC address
+space, 0xFFFFFC, is completely erased/unprogrammed in this `.0pa`). Conclusion:
+**either the MCU's real reset vector resides in a region separate from the
+calibration file (mask bootloader / another bank), or the firmware switches the
+vector table base (the `INTB` register on F2MC-16LX) at runtime**, and "the very
+beginning" cannot be reached by standard disassembly from this file. Tracing from
+the true reset vector had to stop here — a technical dead end with the files
+currently available.
 
-### Факт 2 (новое наблюдение, НЕ подтверждено как разрешение): третье поле в той же "структуре окна", что и уже известный безразмерный клип-рект
+### Fact 2 (new observation, NOT confirmed as resolution): third field in the same "window struct" as the already known dimensionless clip rect
 
-Уже известная функция `0xFDDA20` (инициализация клип-ректа по умолчанию,
-описана выше) при повторном разборе оказалась чуть длиннее, чем
-задокументировано раньше — непосредственно ПЕРЕД записью `[0x2934]=0` /
-`[0x2938]=0xFFFFFFFF` она пишет:
+Upon re-examination, the already known function `0xFDDA20` (default clip-rect
+initialization, described above) turned out to be slightly longer than
+previously documented — immediately BEFORE writing `[0x2934]=0` /
+`[0x2938]=0xFFFFFFFF`, it writes:
 
 ```
 0xFDDA48: MOVW A, 0x9C54
-0xFDDA4B: MOVW [0x293C], A     ; RAM[0x293C] = 0x9C54 (16 бит)
+0xFDDA4B: MOVW [0x293C], A     ; RAM[0x293C] = 0x9C54 (16-bit)
 ```
 
-`0x293C` идёт в памяти сразу после уже известных `0x2934`/`0x2938` (похоже
-на третье поле одной структуры "окно/клип по умолчанию"). **Это НЕ
-утверждается как разрешение экрана** — байты `0x9C`/`0x54` (156/84
-десятичное) не бьются убедительно ни с одним уже известным числом (ни с
-подтверждённым потолком адресации 160, ни с габаритами экранов в
-эмуляторе). Это просто честно зафиксированный новый факт: есть третье
-записываемое поле рядом с уже известными двумя, назначение не установлено.
+`0x293C` immediately follows the already known `0x2934`/`0x2938` in memory
+(looks like a third field of the same "default window/clip" struct). **This is
+NOT claimed to be the screen resolution** — bytes `0x9C`/`0x54` (156/84 decimal)
+do not convincingly match any already known number (neither the confirmed
+addressing ceiling of 160 nor the screen dimensions in the emulator). This is
+simply an honestly recorded new fact: there is a third written field adjacent to
+the two already known ones; its purpose is undetermined.
 
-### Факт 3 (новое наблюдение, не завершено): похоже на индексированную таблицу дескрипторов виджетов, но её исходные данные не в этом файле
+### Fact 3 (new observation, incomplete): looks like an indexed widget descriptor table, but its source data is not in this file
 
-В той же функции, что и `0xFDDA20`/`0xFDDFA7` (адрес входа `0xFDDFAE`,
-второй блок кода по тому же файловому смещению) нашёлся код, который:
-читает origin окна `[0x1542]`/`[0x1544]` (те самые поля из уже известной
-цепочки `0xFE616F`→`0xFDDCB2`), прибавляет их к координатам переданного
-прямоугольника, затем загружает **фиксированный адрес `0x48B2`** и считает
-`MULUW` (беззнаковое умножение) — по рисунку кода похоже на "смещение =
-индекс × размер_записи" для выборки из таблицы дескрипторов виджетов
-(структуры вида "x,y,w,h,флаги" на каждый элемент интерфейса, в т.ч.,
-возможно, и сам экран целиком как "виджет-подложка").
+In the same function as `0xFDDA20`/`0xFDDFA7` (entry address `0xFDDFAE`, second
+code block at the same file offset), code was found that reads the window origin
+`[0x1542]`/`[0x1544]` (the exact same fields from the already known
+`0xFE616F`→`0xFDDCB2` chain), adds them to the coordinates of the passed-in
+rectangle, then loads the **fixed address `0x48B2`** and computes `MULUW`
+(unsigned multiply) — by code pattern it resembles "offset = index × entry_size"
+for indexing into a widget descriptor table (structs of the form "x,y,w,h,flags"
+for each UI element, possibly including the entire screen itself as a
+"backdrop widget").
 
-Проблема: `0x48B2` — адрес в ОЗУ (диапазон `0x0000-0xFFFF` у F2MC-16LX
-внутренняя RAM/регистры, а не флеш), то есть сама таблица **не лежит
-статически в этом `.0pa` файле** — она собирается в RAM во время работы
-(видимо, копированием из флеша в другом месте инициализации). Чтобы узнать
-её содержимое, нужно найти код копирования ROM→`0x48B2` и дизассемблировать
-источник — этого в рамках сессии сделать не успели.
+Problem: `0x48B2` is a RAM address (`0x0000-0xFFFF` on F2MC-16LX is internal
+RAM/registers, not flash), meaning the table itself **does not reside statically
+in this `.0pa` file** — it is assembled in RAM at runtime (apparently by copying
+from flash elsewhere during initialization). To learn its contents, we need to
+find the ROM→`0x48B2` copy code and disassemble the source — we did not have time
+to do that within this session.
 
-### Итог по разрешению экрана
+### Screen resolution summary
 
-Всё ещё **не найдено**. Новые факты (1-3 выше) расширяют карту графического
-движка, но ни один не даёт буквальных ширину/высоту экрана с доказательной
-силой. Самый перспективный недопройденный след — факт 3 (таблица
-дескрипторов по базе `0x48B2`): если найти код, который её заполняет из
-флеша при старте, то в ROM-источнике этого копирования, скорее всего,
-окажутся литеральные размеры каждого виджета, включая (вероятно) и границы
-самого экрана. Трассировка вектора сброса (факт 1) для этого же файла
-уперлась в стёртую область — для неё, возможно, придётся смотреть другой
-`.0pa` (например `H01028K_0102FH.0ba`, отдельный загрузочный файл в
-`local-firmware/`, не исследован в рамках этой сессии).
+Still **not found**. The new facts (1-3 above) expand our map of the graphics
+engine, but none gives literal screen width/height with evidentiary certainty.
+The most promising unfinished lead is Fact 3 (the descriptor table at base
+`0x48B2`): if we find the code that populates it from flash at startup, the ROM
+source of that copy will likely contain the literal dimensions of every widget,
+including (probably) the bounds of the screen itself. Reset-vector tracing
+(Fact 1) hit an erased region for this same file — for that, we may need to
+look at a different `.0pa` (for example `H01028K_0102FH.0ba`, a separate
+bootloader file in `local-firmware/`, not examined in this session).
 
-## 2026-10-08 (ещё продолжение): `0x48B2` — тупик (перепроверено), найден реальный кандидат — таблица указателей `0x2A3A`, тоже упёрлись в RAM-стену
+## 2026-10-08 (further continued): `0x48B2` is a dead end (rechecked), real candidate found — pointer table `0x2A3A`, also hit a RAM wall
 
-Продолжили по следу факта 3 (таблица по базе `0x48B2`). Результат неожиданный:
-**`0x48B2` оказался ложным следом**, а не таблицей — это было ошибочное
-предположение из предыдущей записи, теперь исправлено. Настоящий кандидат
-нашёлся рядом — таблица указателей по адресу `0x2A3A`.
+Followed up on the lead from Fact 3 (the table at base `0x48B2`). Unexpected
+result: **`0x48B2` turned out to be a false lead**, not a table — that was a
+mistaken assumption in the previous entry, now corrected. The real candidate was
+found nearby — a pointer table at address `0x2A3A`.
 
-### Факт 4 (подтверждено): `0x48B2` — не таблица, разовая несвязанная переменная
+### Fact 4 (confirmed): `0x48B2` is not a table, just a one-off unrelated variable
 
-Строка `MOVW RW0,0x48B2` в `0xFDDFAE` оказалась **единственным упоминанием
-этого адреса во всей прошивке** (проверено сырым поиском байт по всему
-дампу 0xF80000-0xFFFFFF — одно совпадение). Не используется ни в цикле, ни
-с умножением на индекс — просто загружается и сразу копируется в локальную
-переменную на стеке. Не memcpy, не таблица. Ранее в этой же функции был
-найден `MULUW` (умножение, похожее на `ширина×высота`) — но, как выяснилось
-при повторном, более внимательном разборе, он работает с полями совсем
-другого указателя (параметра функции `@RW3+0x06`, переданного ВЫЗЫВАЮЩИМ
-кодом), а не с `0x48B2`. Это я (агент) неверно связал два факта из одного
-окна дизассемблирования в прошлой записи — исправляю здесь явно, чтобы не
-тащить ошибку дальше.
+The line `MOVW RW0,0x48B2` in `0xFDDFAE` turned out to be **the only reference
+to this address in the entire firmware** (verified by a raw byte search across
+the entire 0xF80000-0xFFFFFF dump — one match). It is not used in a loop and not
+multiplied by an index — it is simply loaded and immediately copied into a local
+variable on the stack. Not a memcpy, not a table. Earlier in this same function
+we found `MULUW` (a multiplication resembling `width×height`) — but as a closer
+re-examination revealed, it operates on fields of a completely different pointer
+(the function parameter `@RW3+0x06`, passed by the CALLER), not on `0x48B2`. I
+(the agent) mistakenly linked two facts from the same disassembly window in the
+previous entry — correcting it explicitly here so we don't carry the error
+forward.
 
-Любопытная деталь: `0x48B2` оказался ровно на 1 байт после конца уже
-известного EEPROM-блока кодирования `Check-Control` (`RAM 0x4871`, длина 64
-= диапазон `0x4871..0x48B1`, см. §11 `BMW_KOMBI_PL2_RESEARCH.md`) — т.е. это
-просто следующая по памяти переменная компилятора, совпадение адресов, не
-связь.
+An interesting detail: `0x48B2` turned out to be exactly 1 byte past the end of
+the already known `Check-Control` EEPROM coding block (`RAM 0x4871`, length 64
+= range `0x4871..0x48B1`, see §11 of `BMW_KOMBI_PL2_RESEARCH.md`) — i.e., it is
+simply the compiler's next variable in memory, an address coincidence, not a
+relationship.
 
-### Факт 5 (подтверждено структурно, значения всё ещё не ROM): таблица указателей на дескрипторы виджетов, база RAM `0x2A3A`
+### Fact 5 (structurally confirmed, values still not in ROM): widget descriptor pointer table, RAM base `0x2A3A`
 
-Нашли настоящего кандидата рядом. Функция-комбинатор прямоугольников
-(`0xFDDFAE`, уже известна) оказалась **самой используемой графической
-примитивой в прошивке — 192 места вызова** по всему коду отрисовки экрана
-(дешифровано сырым поиском 24-битного адреса `0xFDDFAE` в теле `CALLP`).
+Found the real candidate nearby. The rectangle-combiner function (`0xFDDFAE`,
+already known) turned out to be **the most heavily used graphics primitive in
+the firmware — 192 call sites** across all screen-rendering code (identified by
+a raw search for the 24-bit address `0xFDDFAE` in `CALLP` operands).
 
-Третий аргумент этого вызова (указатель на дескриптор виджета) в разных
-местах кода строится двумя способами:
+The third argument of this call (pointer to a widget descriptor) is constructed
+in two ways at different call sites:
 
-1. **Через индекс** (пример, `0xFCFFBB`):
+1. **Via index** (example, `0xFCFFBB`):
    ```
-   MOVW A, [0x15B2]      ; текущий индекс экрана/виджет-группы (RAM-переменная)
-   LSLW A                ; ×2 (размер слота -- 16-битный указатель)
-   ADDW A, 0x2A3A         ; + база таблицы указателей
-   MOVW A, @A             ; разыменовать -- получить сам указатель на дескриптор
+   MOVW A, [0x15B2]      ; current screen/widget-group index (RAM variable)
+   LSLW A                ; ×2 (slot size -- 16-bit pointer)
+   ADDW A, 0x2A3A         ; + pointer table base
+   MOVW A, @A             ; dereference -- get the descriptor pointer itself
    PUSHW A
    CALLP [0xFDDFAE]
    ```
-   То же самое с другими базами-соседями: `0x2A3C` (`0xFE1398`), `0x2A74`
-   (`0xFE242D`) -- то есть `0x2A3A`, `0x2A3C`, `0x2A74` и т.п. выглядят как
-   **разные слоты одной большой таблицы указателей** (возможно, по одному
-   слоту на тип экрана/БК-режим).
+   The same pattern appears with neighboring bases: `0x2A3C` (`0xFE1398`),
+   `0x2A74` (`0xFE242D`) -- i.e., `0x2A3A`, `0x2A3C`, `0x2A74`, etc. look like
+   **different slots of one large pointer table** (possibly one slot per screen
+   type / BC mode).
 
-2. **Напрямую, с фиксированным слотом** (пример, `0xFE62EE`, это та же
-   функция `0xFE616F`, что рисует квадратик передачи D/M/S):
+2. **Directly, with a fixed slot** (example, `0xFE62EE`, the same function
+   `0xFE616F` that draws the D/M/S gear indicator box):
    ```
    MOVW RW0, 0x2A3A
    ...
-   MOVW A, @RW0+d8(0x0E)  ; слот #7 таблицы (смещение 0x0E = 7*2 байт)
+   MOVW A, @RW0+d8(0x0E)  ; table slot #7 (offset 0x0E = 7*2 bytes)
    PUSHW A
    CALLP [0xFDDFAE]
    ```
-   Здесь индекс `0x15B2` не используется -- для рисовалки передачи слот
-   жёстко зашит (разумно: это не предмет выбора пользователем, в отличие
-   от верхнего экрана, где `0x15B2` выбирает один из нескольких режимов БК).
+   Here the index `0x15B2` is not used -- for the gear-indicator renderer the
+   slot is hardcoded (sensible: it is not user-selectable, unlike the upper
+   display where `0x15B2` selects one of several BC modes).
 
-Внутри `0xFDDFAE` взятое значение (из слота таблицы) используется именно
-как **указатель** (`MOV A, @DTB:RW0` -- чтение байта по дальнему указателю)
-на структуру с как минимум полями: байт 0 и байт+1 (копируются в локальный
-буфер, видимо x/y или w/h), и байт+3 бит 0x80 (флаг). Отдельно (в другой
-ветке той же функции, не в `0x48B2`-коде) есть `MULUW` над полями `+0x01` и
-`+0x02` этой структуры -- по месту в коде похоже на `ширина × высота`, но
-это уже поля дескриптора, на который УКАЗЫВАЕТ слот таблицы, а не поля
-самого слота.
+Inside `0xFDDFAE`, the retrieved value (from the table slot) is used
+specifically as a **pointer** (`MOV A, @DTB:RW0` -- reading a byte through a far
+pointer) to a struct with at least these fields: byte 0 and byte+1 (copied into
+a local buffer, apparently x/y or w/h), and byte+3 bit 0x80 (a flag).
+Separately (in another branch of the same function, not in the `0x48B2` code),
+there is a `MULUW` on fields `+0x01` and `+0x02` of this struct -- from its
+place in the code it looks like `width × height`, but those are already fields
+of the descriptor that the table slot POINTS to, not fields of the slot itself.
 
-### Почему опять упёрлись в стену
+### Why we hit a wall again
 
-`0x2A3A` -- однозначно RAM (а не ROM с нестандартным DTB-банком): по этому
-же адресному классу (`[0x2934]`, `[0x293C]`, `[0x1540]` и т.д.) уже
-доказаны ЗАПИСИ в рантайме (функция `0xFDDA20`), а ROM-флеш нельзя писать
-обычной инструкцией `MOVW [addr],A` -- значит весь этот адресный класс
-читается с DTB=0 (банк RAM), включая `0x2A3A`.
+`0x2A3A` is unambiguously RAM (not ROM with a non-standard DTB bank): for this
+exact same address class (`[0x2934]`, `[0x293C]`, `[0x1540]`, etc.), runtime
+WRITES are already proven (function `0xFDDA20`), and ROM flash cannot be written
+with an ordinary `MOVW [addr],A` instruction -- so this entire address class is
+read with DTB=0 (the RAM bank), including `0x2A3A`.
 
-Искали **прямую запись** в `0x2A3A`/`0x2A3C`/`0x2A74` (опкоды словарного
-(`0x5B`) и байтового (`0x53`) прямого сохранения, и загрузку в регистр
-через непосредственное значение, опкоды `0xA8`-`0xAF`) -- по всему дампу
-0xF80000-0xFFFFFF **ни одной записи не нашли**. `0x2A3A` встречается только
-3 раза как ЧТЕНИЕ (в коде рисовалки передачи), `0x2A3C`/`0x2A74` -- вообще
-ни разу напрямую (только через индексную арифметику). Проверили также по
-уже известной таблице EEPROM-дескрипторов кодирования (`0xF83912`, 36
-записей по 12 байт -- формат расшифрован впервые в этой сессии: байты
-0-1 = ID источника в EEPROM, 2-3 = длина (LE), 4-5 = RAM-адрес назначения
-(LE), 6-7 = неизвестно, 8-11 = банк/флаги; перепроверено на всех 5 уже
-известных блоках -- совпадает точно): диапазон `0x2A3A-0x2A80` **не
-покрывается ни одним из 36 блоков**, то есть таблица указателей виджетов
-**не копируется из EEPROM-кодирования автомобиля** (хорошая новость --
-разрешение экрана не зависит от кодирования конкретной машины, это не
-могло объяснить переменность, но и не помогло найти константу).
+Searched for a **direct write** to `0x2A3A`/`0x2A3C`/`0x2A74` (word (`0x5B`) and
+byte (`0x53`) direct-store opcodes, plus loading into a register via immediate
+value, opcodes `0xA8`-`0xAF`) -- across the entire 0xF80000-0xFFFFFF dump, **not
+a single write was found**. `0x2A3A` appears only 3 times as a READ (in the
+gear-indicator renderer code), and `0x2A3C`/`0x2A74` do not appear directly at
+all (only via index arithmetic). Also checked the already known EEPROM coding
+descriptor table (`0xF83912`, 36 entries of 12 bytes -- format decoded for the
+first time in this session: bytes 0-1 = source ID in EEPROM, 2-3 = length (LE),
+4-5 = destination RAM address (LE), 6-7 = unknown, 8-11 = bank/flags; verified
+against all 5 already known blocks -- exact match): the range `0x2A3A-0x2A80`
+**is not covered by any of the 36 blocks**, meaning the widget pointer table
+**is not copied from the vehicle's EEPROM coding** (good news -- the screen
+resolution does not depend on a specific car's coding, so that could not
+explain variability, though it also didn't help find the constant).
 
-Вывод: таблица `0x2A3A` почти наверняка заполняется **одним массовым
-копированием из флеша в RAM при страте программы** (типичный C-рантайм
-"скопировать секцию .data"), а не построчными инструкциями -- поэтому
-по отдельным адресам её источник не ищется сырым поиском. Чтобы найти
-ROM-источник этого копирования, нужен настоящий код инициализации
-(`crt0`/аналог), который начинается с вектора сброса -- а он, как и в
-предыдущей попытке, недоступен в имеющихся файлах.
+Conclusion: the `0x2A3A` table is almost certainly populated by **a single bulk
+copy from flash to RAM at program startup** (the typical C-runtime "copy the
+`.data` section"), rather than by per-address instructions -- which is why its
+source cannot be found by raw searching for individual addresses. To find the
+ROM source of that copy, we need the actual initialization code (`crt0` /
+equivalent), which begins at the reset vector -- and, as in the previous
+attempt, that is not available in the files we have.
 
-### Факт 6 (проверено, тоже тупик): второй, отдельный файл `H01028K_0102FH.0ba` не содержит вектора сброса
+### Fact 6 (checked, also a dead end): the second, separate file `H01028K_0102FH.0ba` does not contain the reset vector
 
-В `local-firmware/` есть ещё один, отдельный и заметно меньший
-(~72 КБ против 512 КБ) файл-кандидат на "загрузчик":
-`H01028K_0102FH.0ba` (тот же проектный референс `01028K0F130S`, что
-упоминается в заголовках остальных файлов). Распарсили его как Intel-HEX
-с учётом записей `:02000004` (расширенный линейный адрес) -- внутри всего
-два диапазона данных:
-* `0xF80000-0xF86A50` -- урезанная (27 КБ) версия программы;
-* `0xFFBF50-0xFFBFF0` -- **та же самая** таблица векторов прерываний, что
-  уже разобрана выше (байт-в-байт тот же адресный диапазон).
+In `local-firmware/` there is another, separate and noticeably smaller (~72 KB
+vs. 512 KB) "bootloader" candidate file: `H01028K_0102FH.0ba` (same project
+reference `01028K0F130S` mentioned in the headers of the other files). Parsed
+it as Intel-HEX accounting for `:02000004` (extended linear address) records --
+inside there are only two data ranges:
+* `0xF80000-0xF86A50` -- a stripped-down (27 KB) version of the program;
+* `0xFFBF50-0xFFBFF0` -- **the exact same** interrupt vector table already
+  analyzed above (byte-for-byte the same address range).
 
-Это НЕ отдельный загрузчик с настоящим вектором сброса -- просто другой
-(меньший/более ранний?) вариант той же прошивки с тем же форматом таблицы
-векторов. Область истинного `0xFFFFxx`-вектора сброса отсутствует и в этом
-файле тоже. Второй источник подтверждает тот же тупик, а не открывает
-новый путь.
+This is NOT a separate bootloader with a true reset vector -- just another
+(smaller/earlier?) variant of the same firmware with the same vector table
+format. The true `0xFFFFxx` reset-vector region is absent in this file as well.
+The second source confirms the same dead end rather than opening a new path.
 
-### Практический вывод и что делать дальше
+### Practical conclusion and next steps
 
-Статическим дизассемблированием из доступных `.0pa`/`.0ba` файлов экранное
-разрешение, похоже, **принципиально не достать** -- настоящая
-инициализация (crt0 + загрузка `.data` из флеша в RAM) находится вне
-дампов, которые есть в проекте. Два реалистичных пути продолжения:
+By static disassembly from the available `.0pa`/`.0ba` files, the screen
+resolution appears **fundamentally unreachable** -- the actual initialization
+(`crt0` + loading `.data` from flash into RAM) lies outside the dumps present
+in the project. Two realistic paths forward:
 
-1. **Живое чтение RAM через Boot ROM по UART** (раз в проекте уже идёт
-   пайка UART для чтения флеша через `tools/fujitsu_uart_flasher/`,
-   см. `docs/hardware/FUJITSU_MB90F395_UART_PINOUT.md`) -- если Boot ROM
-   монитор MB90F395HA поддерживает команду чтения RAM (не только флеша),
-   после включения щитка можно буквально прочитать живые байты по адресу
-   `0x2A3A` (и далее через цепочку указателей) и получить настоящие,
-   НЕ оценочные ширину/высоту. Это не догадка по дизассемблеру, а прямое
-   измерение -- самый надёжный путь, если доступен аппаратно.
-2. Найти/раздобыть ещё один файл с действительно другим содержимым в
-   области `0xFFFFxx` (например полный образ флеша, снятый программатором
-   целиком, а не калибровочный `.0pa`/`.0ba` экспорт из WinKFP/SP-Daten) --
-   у обоих имеющихся файлов эта область идентично пуста, так что без
-   нового источника копать дальше нечего.
+1. **Live RAM read via Boot ROM over UART** (since the project is already
+   wiring up UART to read flash via `tools/fujitsu_uart_flasher/`, see
+   `docs/hardware/FUJITSU_MB90F395_UART_PINOUT.md`) -- if the MB90F395HA Boot
+   ROM monitor supports a RAM-read command (not just flash), after powering on
+   the cluster we can literally read the live bytes at `0x2A3A` (and follow the
+   pointer chain further) to get the true, NON-estimated width/height. That is
+   not a disassembly guess but a direct measurement -- the most reliable path if
+   available on hardware.
+2. Find/obtain another file with genuinely different contents in the `0xFFFFxx`
+   region (for example, a full flash image read with a programmer in its
+   entirety, rather than a calibration `.0pa`/`.0ba` export from
+   WinKFP/SP-Daten) -- in both files currently available this region is
+   identically empty, so without a new source there is nothing left to dig into.

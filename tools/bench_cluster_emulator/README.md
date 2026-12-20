@@ -1,29 +1,29 @@
-# Эмулятор стенда приборной панели BMW E90 (Bench Emulator)
+# BMW E90 Instrument Cluster Bench Emulator
 
-Скетч для Arduino (Nano / Uno) с модулем **MCP2515** для запуска и управления приборной панелью BMW E90 (DKOML2 / HKOML2) на рабочем столе.
+Arduino (Nano / Uno) sketch with an **MCP2515** module for powering up and controlling a BMW E90 instrument cluster (DKOML2 / HKOML2) on a workbench.
 
 ---
 
-## 1. Схема подключения
+## 1. Wiring Diagram
 
-### Питание
-* **Arduino:** питается от компьютера по **USB** (+5 В).
-* **Приборная панель:** питается от отдельного блока питания **12 В** (1.5–2 А).
+### Power Supply
+* **Arduino:** powered from the computer over **USB** (+5 V).
+* **Instrument cluster:** powered from a separate **12 V** power supply (1.5–2 A).
 
 > [!IMPORTANT]
-> **Плюсы питания (+5 В USB и +12 В) НЕ соединяются!**
-> **Минусы (GND) ОБЯЗАТЕЛЬНО соединяются вместе** одним проводком: пин `GND` платы Arduino соединяется с минусом блока питания 12 В (или пином 18 разъема приборки). Это создает единый опорный ноль для CAN-трансивера.
+> **DO NOT connect the positive rails (+5 V USB and +12 V) together!**
+> **Grounds (GND) MUST be connected together** with a single wire: connect the Arduino `GND` pin to the negative terminal of the 12 V power supply (or pin 18 of the cluster connector). This establishes a common ground reference for the CAN transceiver.
 
-### Разъем приборной панели (18-контактный черный разъем X11175)
-| Пин приборки | Назначение | Куда подключать |
+### Instrument Cluster Connector (18-pin black connector X11175)
+| Cluster Pin | Function | Connect To |
 |---|---|---|
-| **Пин 9** | `+12V Kl.30` | `+12V` блока питания |
-| **Пин 18** | `GND Kl.31` | `GND (минус)` блока питания и `GND` Arduino |
-| **Пин 6** | `K-CAN High` | Клемма `CANH` модуля MCP2515 |
-| **Пин 7** | `K-CAN Low` | Клемма `CANL` модуля MCP2515 |
+| **Pin 9** | `+12V Kl.30` | Power supply `+12V` |
+| **Pin 18** | `GND Kl.31` | Power supply `GND (negative)` and Arduino `GND` |
+| **Pin 6** | `K-CAN High` | MCP2515 `CANH` terminal |
+| **Pin 7** | `K-CAN Low` | MCP2515 `CANL` terminal |
 
-### Соединение Arduino Nano ──► MCP2515
-| Arduino Nano | Модуль MCP2515 |
+### Arduino Nano ──► MCP2515 Wiring
+| Arduino Nano | MCP2515 Module |
 |---|---|
 | `5V` | `VCC` |
 | `GND` | `GND` |
@@ -32,15 +32,15 @@
 | `D12` | `MISO (SO)` |
 | `D13` | `SCK` |
 
-* **Джампер J1 на плате MCP2515:** должен быть **замкнут** (терминатор 120 Ом активен).
+* **Jumper J1 on the MCP2515 board:** must be **closed** (120 Ω terminator enabled).
 
 ---
 
-## 2. Управление через Serial Monitor
+## 2. Serial Monitor Controls
 
-Откройте монитор порта в Arduino IDE на скорости **115200 бод**:
-* `w` / `s` — плавно поднять / опустить стрелку тахометра (`+/- 500 RPM`)
-* `p`, `r`, `n`, `d`, `m` — переключить селектор АКПП (`[P]`, `[R]`, `[N]`, `[D]`, `[M]`)
-* `1` .. `8` — выбор номера передачи в ручном режиме (`M1` .. `M8`)
-* `a` — переключение ступеней полосок ACC (0 $\to$ 1 $\to$ 2 $\to$ 3 $\to$ 4 $\to$ стробоскоп)
-* `t` — включить демонстрационный авто-sweep (стрелка плавно бегает 0–7000 об/мин с автоматическим включением шифтлайта на полосках ACC)
+Open the Serial Monitor in the Arduino IDE at **115200 baud**:
+* `w` / `s` — smoothly raise / lower the tachometer needle (`+/- 500 RPM`)
+* `p`, `r`, `n`, `d`, `m` — switch the automatic transmission selector (`[P]`, `[R]`, `[N]`, `[D]`, `[M]`)
+* `1` .. `8` — select the gear number in manual mode (`M1` .. `M8`)
+* `a` — cycle ACC bar stages (0 $\to$ 1 $\to$ 2 $\to$ 3 $\to$ 4 $\to$ strobe)
+* `t` — toggle the demo auto-sweep (needle smoothly sweeps 0–7000 RPM with automatic shift-light activation on the ACC bars)

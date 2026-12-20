@@ -1,3 +1,3 @@
-# Инструменты разработки (lint + тесты) — не нужны для запуска самих утилит.
+# Development tools (lint + tests) — not required to run the utilities themselves.
 ruff>=0.6
 pytest>=8

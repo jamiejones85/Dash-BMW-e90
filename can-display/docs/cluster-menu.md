@@ -1,129 +1,130 @@
-# Скрытое меню приборки
+# Hidden Cluster Menu
 
-Штатное сервисное меню KOMBI. Открывается удержанием кнопки сброса суточного
-пробега при включённом зажигании; большинство разделов требует разблокировки
-через пункт `19.00`, а тест индикации `02.00` доступен и без неё.
+Factory service menu of the KOMBI. Opened by holding the trip odometer reset
+button with the ignition on; most sections require unlocking via item `19.00`,
+while the indicator test `02.00` is available without unlocking.
 
-**Статус: большинство пунктов проверено владельцем на этой машине** (E90 318i
-2011, N46B20, ZF 6HP19). Нумерация у разных комплектаций может отличаться.
+**Status: most items verified by the owner on this car** (E90 318i 2011,
+N46B20, ZF 6HP19). Numbering may differ across trims/configurations.
 
 ---
 
-## Почему это важно для проекта
+## Why This Matters for the Project
 
-Меню показывает **часть того же набора, что и наше устройство**, причём без
-единого провода. Это меняет ответ на вопрос «зачем вообще нужен прибор».
+The menu shows **part of the same set as our device**, without a single wire.
+This changes the answer to "why build the gadget at all".
 
-| Пункт | Параметр | Есть ли у нас |
+| Item | Parameter | Do we have it |
 |---|---|---|
-| `07.00 KTMP-MOM` | температура ОЖ | экран 2 |
-| `06.00 TANK L R S` | топливо: левый, правый, сумма | **нет**, не смогли достать |
-| `06.02 TANK-OHM L R` | сопротивления датчиков баков | нет |
-| `09.00 UB` | напряжение бортсети | экран 3 |
-| `07.01 ATMP-MOM` | забортная температура | нет |
-| `07.03 N-MOT-MOM` | обороты | убрано намеренно |
+| `07.00 KTMP-MOM` | coolant temperature | screen 2 |
+| `06.00 TANK L R S` | fuel: left, right, sum | **no**, could not obtain |
+| `06.02 TANK-OHM L R` | tank sensor resistances | no |
+| `09.00 UB` | system voltage | screen 3 |
+| `07.01 ATMP-MOM` | ambient temperature | no |
+| `07.03 N-MOT-MOM` | RPM | removed intentionally |
 
-### Чего в меню нет
+### What Is Missing from the Menu
 
-**Температуры масла АКПП и температуры впуска.** Ни в одном пункте. Это
-ровно то, что даёт устройство и не даёт машина.
+**ATF temperature and intake air temperature.** Not in any item. That is
+precisely what the device provides and the car does not.
 
-Плюс постоянная видимость: меню нужно открывать и листать, а экран висит
-перед глазами и сам пищит при перегреве. Но список, где устройство
-действительно уникально, — два параметра, а не семь. Стоит понимать честно.
-
----
-
-## ★ Калибровка баков
-
-Мы отказались от чтения `STATUS_TANKINHALT` у приборки в том числе потому,
-что **масштаб ответа неизвестен**: в SGBD у результатов написано просто
-«Zahlenwert», а единица возвращается отдельной строкой во время выполнения
-(см. [diag-jobs.md](diag-jobs.md)).
-
-Меню эту неизвестность снимает. Пункты `06.00` и `06.02` показывают те же
-датчики в литрах и в омах.
-
-Процедура:
-
-1. Открыть `06.00`, записать литры по левому и правому датчику.
-2. Тут же отправить приборке `21 0A` и записать **сырой ответ**.
-3. Повторить при заметно другом уровне топлива — две-три пары дадут и
-   множитель, и смещение.
-
-Одного замера хватит на множитель, если смещение нулевое; два замера решают
-систему полностью. То есть блокирующая неизвестность устраняется за один
-подход к машине — при условии, что до KOMBI получится дотянуться по шине,
-а это отдельный вопрос (приборка на K-CAN).
+Plus constant visibility: the menu has to be opened and cycled through, whereas
+the screen sits in front of your eyes and beeps on overheat. Still, the list
+where the device is genuinely unique is two parameters, not seven. Worth being
+honest about.
 
 ---
 
-## Прочее полезное
+## ★ Tank Calibration
 
-`02.00 KI TEST` — прогон стрелок и индикаторов, **доступен без
-разблокировки**. Это та самая функция, которую серийное устройство из
-инструкции подаёт как своё умение; на деле для неё ничего не нужно.
+We held off on reading `STATUS_TANKINHALT` from the cluster partly because
+**the response scaling is unknown**: in the SGBD, the results simply say
+"Zahlenwert", and the unit is returned as a separate string at runtime (see
+[diag-jobs.md](diag-jobs.md)).
 
-`15.xx PORT xxh` — значения портов контроллера в битах. Готовое окно в
-состояние железа для разбора прошивки приборки.
+The menu removes that uncertainty. Items `06.00` and `06.02` show the exact
+same sensors in liters and ohms.
 
-`14.xx FSPxx` — записи в памяти ошибок, без диагностического сканера.
+Procedure:
 
-`20.00 KORR-VERBR` — коэффициент коррекции расхода. **Это запись, а не
-чтение**: пункты `20.01`–`20.03` меняют значение по разрядам.
+1. Open `06.00`, write down the liters for the left and right sensors.
+2. Immediately send `21 0A` to the cluster and record the **raw response**.
+3. Repeat at a noticeably different fuel level — two or three pairs will give
+   both the multiplier and the offset.
+
+One measurement suffices for the multiplier if the offset is zero; two
+measurements solve the system completely. So the blocking unknown is
+eliminated in a single trip to the car — provided you can reach the KOMBI over
+the bus, which is a separate question (the cluster sits on K-CAN).
 
 ---
 
-## Полный список
+## Other Useful Items
 
-| Пункт | Обозначение | Что это |
+`02.00 KI TEST` — needle and indicator sweep, **available without unlocking**.
+This is the exact feature that the commercial device from the manual markets as
+its own capability; in reality, nothing is needed for it.
+
+`15.xx PORT xxh` — controller port values in bits. A ready-made window into
+hardware state for reverse-engineering the cluster firmware.
+
+`14.xx FSPxx` — fault memory entries, without a diagnostic scanner.
+
+`20.00 KORR-VERBR` — fuel consumption correction factor. **This is write, not
+read**: items `20.01`–`20.03` edit the value digit by digit.
+
+---
+
+## Full List
+
+| Item | Label | What it is |
 |---|---|---|
-| 01.00 | FGSTNR | VIN приборки |
-| 01.01 | K-ZAHL W/T | корректировка пробега |
-| 01.02 | BMWTNR | серийный номер приборки |
-| 01.03 | COD DIA | код диагностики |
-| 01.04 | KI HSTLDATUM | дата производства |
-| 01.05 | HW AEI | версия железа |
-| 01.06 | SW | версия прошивки |
-| 01.07 | KODIERDATEN | данные кодирования |
-| 01.08 | CAN | версия шины |
-| **02.00** | **KI TEST** | **тест индикации, без разблокировки** |
-| 03.00 | UNBELEGT | не используется |
-| 04.00 | VERB-MOM | мгновенный расход, л/100 км |
-| 04.01 | VERB-MOM | мгновенный расход, л/час |
-| 04.02–04.05 | D-VERB1/2 | средний расход и дистанция поездок |
-| 05.00 | RW-VERB | средний расход для запаса хода |
-| 05.01 | RW-MOM | запас хода |
-| **06.00** | **TANK L R S** | **топливо: левый, правый, сумма** |
-| 06.01 | TANK-ANZ PH | общее количество в баке |
-| **06.02** | **TANK-OHM L R** | **сопротивления датчиков, Ом** |
-| **07.00** | **KTMP-MOM** | **температура ОЖ** |
-| 07.01 | ATMP-MOM | забортная температура |
-| 07.02 | ATMP ADC | сырое значение датчика забортной |
-| 07.03 | N-MOT-MOM | обороты двигателя |
-| 07.04 | N-VWF-MOM | ограничитель оборотов при прогреве, M-серия |
-| 08.00 | V-EFF | скорость на колёсах |
-| 08.01 | V-ANZ | скорость на индикаторе |
-| 08.02 | V-SZ | заданная скорость круиза |
-| 08.03–08.06 | DGESCH1/2 | расстояние и время поездок |
-| **09.00** | **UB** | **напряжение бортсети** |
-| 10.00 | KM / WOCHE | пробег за неделю |
-| 10.01–10.04 | CBS | сервисные счётчики |
-| 11.00–11.03 | EINH | форматы: время, расстояние, температура, расход |
-| 12.00 | V-ANKUNFT | скорость для расчёта прибытия |
-| 12.01 | ANK-ZEIT | время до прибытия |
-| 13.00 | AUDIO | тест сервисных звуков |
-| 14.00 | FS-EINTRAEGE | количество ошибок в памяти |
-| 14.xx | FSPxx | запись об ошибке |
-| **15.xx** | **PORT xxh** | **значение порта в битах** |
-| 16.00 | DIMMRAD-CAN | текущая яркость подсветки по шине |
-| 16.01 | PHOTO-ADC | датчик света |
-| 16.02–16.03 | DIMM-PWM | ШИМ подсветки |
-| 17.00 | DISP-HEIZ | нагрев дисплея |
-| 17.01 | NTC1 NTC2 | термисторы |
-| 17.03 | KONTR-PWM | ШИМ контрастности |
-| 18.00 | CC-TEST? | тест Check Control |
-| 19.00 | UNLOCK | разблокировка меню, повторный вызов блокирует |
-| **20.00** | **KORR-VERBR** | **коэффициент коррекции расхода — запись** |
-| 20.01–20.03 | KORR | разряды коэффициента |
-| 21.00 | RESET? | сброс данных |
+| 01.00 | FGSTNR | cluster VIN |
+| 01.01 | K-ZAHL W/T | mileage calibration |
+| 01.02 | BMWTNR | cluster part/serial number |
+| 01.03 | COD DIA | diagnostic code |
+| 01.04 | KI HSTLDATUM | manufacture date |
+| 01.05 | HW AEI | hardware version |
+| 01.06 | SW | firmware version |
+| 01.07 | KODIERDATEN | coding data |
+| 01.08 | CAN | bus version |
+| **02.00** | **KI TEST** | **indicator test, no unlock required** |
+| 03.00 | UNBELEGT | unused |
+| 04.00 | VERB-MOM | instantaneous consumption, L/100 km |
+| 04.01 | VERB-MOM | instantaneous consumption, L/h |
+| 04.02–04.05 | D-VERB1/2 | average consumption and trip distance |
+| 05.00 | RW-VERB | average consumption for range |
+| 05.01 | RW-MOM | estimated range |
+| **06.00** | **TANK L R S** | **fuel: left, right, sum** |
+| 06.01 | TANK-ANZ PH | total amount in tank |
+| **06.02** | **TANK-OHM L R** | **sensor resistances, Ohm** |
+| **07.00** | **KTMP-MOM** | **coolant temperature** |
+| 07.01 | ATMP-MOM | ambient temperature |
+| 07.02 | ATMP ADC | raw ambient sensor value |
+| 07.03 | N-MOT-MOM | engine RPM |
+| 07.04 | N-VWF-MOM | warm-up rev limiter, M-series |
+| 08.00 | V-EFF | true wheel speed |
+| 08.01 | V-ANZ | displayed speed |
+| 08.02 | V-SZ | cruise control set speed |
+| 08.03–08.06 | DGESCH1/2 | trip distance and time |
+| **09.00** | **UB** | **system voltage** |
+| 10.00 | KM / WOCHE | weekly mileage |
+| 10.01–10.04 | CBS | service counters |
+| 11.00–11.03 | EINH | formats: time, distance, temperature, consumption |
+| 12.00 | V-ANKUNFT | speed for arrival estimate |
+| 12.01 | ANK-ZEIT | time to arrival |
+| 13.00 | AUDIO | service chime test |
+| 14.00 | FS-EINTRAEGE | fault count in memory |
+| 14.xx | FSPxx | fault memory entry |
+| **15.xx** | **PORT xxh** | **port value in bits** |
+| 16.00 | DIMMRAD-CAN | current backlight brightness over bus |
+| 16.01 | PHOTO-ADC | light sensor |
+| 16.02–16.03 | DIMM-PWM | backlight PWM |
+| 17.00 | DISP-HEIZ | display heater |
+| 17.01 | NTC1 NTC2 | thermistors |
+| 17.03 | KONTR-PWM | contrast PWM |
+| 18.00 | CC-TEST? | Check Control test |
+| 19.00 | UNLOCK | menu unlock, invoking again locks it |
+| **20.00** | **KORR-VERBR** | **consumption correction factor — write** |
+| 20.01–20.03 | KORR | factor digits |
+| 21.00 | RESET? | data reset |

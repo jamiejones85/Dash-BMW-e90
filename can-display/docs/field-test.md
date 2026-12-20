@@ -1,43 +1,44 @@
-# Разведка шины на машине
+# Bus Reconnaissance on the Car
 
-Пошаговая инструкция: от макетки до подключения к PT-CAN. Порядок именно
-такой, потому что каждый шаг проверяет ровно одну вещь. Если пропустить и
-сразу лезть в проводку, при отсутствии данных будет неясно, что виновато —
-кварц, распайка, скорость шины или точка подключения.
+Step-by-step guide: from breadboard to connecting to PT-CAN. The order is
+intentional because each step checks exactly one thing. If you skip ahead and
+go straight into the wiring, when there is no data it will be unclear what is
+at fault — the crystal, wiring, bus speed, or tap point.
 
-Машина: **E90 318i 2011, N46B20, ZF 6HP19.**
+Car: **E90 318i 2011, N46B20, ZF 6HP19.**
 
 ---
 
-## Шаг 0. Проверки на столе, до машины
+## Step 0. Bench Checks, Before the Car
 
-### 0.1 Кварц на модуле MCP2515
+### 0.1 Crystal on the MCP2515 Module
 
-Посмотрите маркировку на металлической банке кварца рядом с чипом MCP2515:
-`8.000` или `16.000`.
+Check the marking on the metal crystal can next to the MCP2515 chip:
+`8.000` or `16.000`.
 
-В `platformio.ini` стоит:
+In `platformio.ini` it is set to:
 
 ```ini
 -D MCP2515_CRYSTAL_MHZ=8
 ```
 
-Если у вас 16 — поправьте на `16`. При неверном значении тайминги бит-рейта
-считаются неправильно, и шина либо не откроется, либо посыплется мусором.
-Это причина номер один, по которой «ничего не работает».
+If yours is 16 — change it to `16`. With the wrong value, bitrate timings are
+calculated incorrectly, and the bus either fails to open or spews garbage.
+This is the number one reason "nothing works."
 
-### 0.2 Терминатор 120 Ом — снять
+### 0.2 120 Ω Terminator — Remove It
 
-На плате MCP2515 почти всегда напаян резистор 120 Ом между CAN H и CAN L.
-Он нужен, когда шину строят с нуля, и **мешает при подключении к готовой**:
-у исправной шины автомобиля уже есть два своих терминатора, суммарно 60 Ом.
-Третий опускает сопротивление до 40 Ом, и обмен начинает сбоить.
+Almost every MCP2515 board has a 120 Ω resistor soldered between CAN H and
+CAN L. It is needed when building a bus from scratch, and **interferes when
+connecting to an existing one**: a healthy car bus already has two terminators
+of its own, totaling 60 Ω. A third one drops the resistance to 40 Ω, and
+communication starts failing.
 
-На **обесточенном** модуле померьте мультиметром между клеммником CAN H и
-CAN L. Увидите около 120 Ом — резистор на месте, выпаять (на части плат
-вместо него перемычка, тогда просто перерезать).
+On an **unpowered** module, measure with a multimeter between the CAN H and
+CAN L terminals. If you see about 120 Ω — the resistor is in place; desolder it
+(some boards use a jumper instead, in which case just cut it).
 
-### 0.3 Распайка Nano ↔ MCP2515
+### 0.3 Nano ↔ MCP2515 Wiring
 
 | MCP2515 | Arduino Nano |
 |---|---|
@@ -49,99 +50,102 @@ CAN L. Увидите около 120 Ом — резистор на месте, 
 | SCK | D13 |
 | INT | D2 |
 
-Модуль питается именно от **5 В**: трансиверу TJA1050 нужны пять вольт.
+The module must be powered from **5 V**: the TJA1050 transceiver requires five
+volts.
 
-Дисплей, светодиод и зуммер для разведки не нужны — сканер выводит всё в
-Serial. Можно не подключать.
+The display, LED, and buzzer are not needed for reconnaissance — the scanner
+outputs everything to Serial. You can leave them disconnected.
 
-### 0.4 Проверка, что прошивка заливается
+### 0.4 Verify That Firmware Uploads
 
-Подключите Nano к Mac по USB и убедитесь, что порт появился:
+Connect the Nano to your Mac over USB and confirm the port appeared:
 
 ```bash
 ls /dev/cu.*
 ```
 
-Должен быть `/dev/cu.wchusbserial*` или похожий. Если пусто — нужен драйвер
-CH340: `brew install --cask wch-ch34x-usb-serial-driver`, потом перезагрузка.
+You should see `/dev/cu.wchusbserial*` or similar. If nothing appears, install
+the CH340 driver: `brew install --cask wch-ch34x-usb-serial-driver`, then
+reboot.
 
-Залейте сканер:
+Upload the scanner:
 
 ```bash
 pio run -e sniffer -t upload
 ```
 
-### 0.5 Проверка, что чип отвечает
+### 0.5 Verify That the Chip Responds
 
-Не подключая ничего к машине, откройте монитор:
+Without connecting anything to the car, open the serial monitor:
 
 ```bash
 pio device monitor
 ```
 
-Ожидаемо: сканер отработает две переписи по 10 секунд и обе объявит немыми —
-шины же нет. Это нормально.
+Expected behavior: the scanner runs two 10-second censuses and declares both
+silent — since there is no bus. This is normal.
 
-**Важно другое:** если вместо этого появилось
+**What matters:** if instead you see
 
 ```
 MCP2515 init FAILED: check CS wiring and crystal
 ```
 
-— значит Nano вообще не видит чип. Дальше идти бессмысленно: проверяйте
-распайку SPI, питание модуля и кварц из шага 0.1.
+— then the Nano does not see the chip at all. There is no point going further:
+check the SPI wiring, module power, and crystal from Step 0.1.
 
 ---
 
-## Шаг 1. Первое подключение — к OBD, ради проверки цепочки
+## Step 1. First Connection — to OBD, to Verify the Chain
 
-Смысл шага: убедиться, что вся цепочка работает на настоящей машине, но в
-самом безопасном месте — в штатном разъёме, ничего не разбирая и не втыкаясь
-в проводку.
+The goal of this step is to make sure the entire chain works on a real car, in
+the safest place — the factory diagnostic port, without disassembling anything
+or tapping into wiring.
 
-На вашей машине 2011 года на контактах 6/14 диагностическая шина **D-CAN**.
-Широковещания там нет, поэтому перепись покажет тишину — **и это правильный
-результат, а не поломка**. Проверяем мы вторую фазу: ответы на запросы.
+On your 2011 car, pins 6/14 carry the diagnostic **D-CAN** bus. There is no
+broadcast traffic there, so the census will show silence — **and that is the
+expected result, not a fault**. What we are testing is the second phase:
+responses to requests.
 
-Распиновка колодки OBD-II (стандартная, смотреть на разъём в машине):
+OBD-II connector pinout (standard, looking at the car's socket):
 
-| Контакт | Назначение |
+| Pin | Function |
 |---|---|
 | 6 | CAN High |
 | 14 | CAN Low |
-| 4 или 5 | масса |
-| 16 | +12 В, постоянный |
+| 4 or 5 | ground |
+| 16 | +12 V, constant |
 
-Подключите: `6 → CANH` модуля, `14 → CANL` модуля, `4 → GND`.
+Connect: `6 → CANH` on the module, `14 → CANL` on the module, `4 → GND`.
 
-Про землю, чтобы не было разночтений: **в устройстве она одна**. GND модуля
-MCP2515 и GND Arduino — это один и тот же провод, они уже соединены при
-распайке. Контакт 4 колодки цепляется к этой общей земле, то есть фактически
-к `GND` Arduino.
+About ground, so there is no ambiguity: **the device has only one ground**.
+The MCP2515 GND and the Arduino GND are the exact same wire; they are already
+tied together during wiring. Pin 4 of the connector connects to this shared
+ground, i.e. effectively to the Arduino's `GND`.
 
-CAN H и CAN L землёй **не являются** — это дифференциальная пара, соединять
-их с массой нельзя. Масса нужна отдельно и обязательно: без общей точки
-отсчёта с машиной потенциал устройства плавает, трансивер выходит за
-допустимый диапазон и связи не будет.
+CAN H and CAN L are **not** ground — they are a differential pair and must not
+be connected to ground. Ground is needed separately and is mandatory: without a
+common reference point with the car, the device's potential floats, the
+transceiver goes outside its allowed range, and communication fails.
 
-Питание с контакта 16 сейчас брать не нужно — Nano питается от ноутбука по
-USB. Как подключать питание после установки, описано в
+Do not take power from pin 16 right now — the Nano is powered from the laptop
+over USB. How to wire power after installation is described in
 [wiring.md](wiring.md).
 
-Порядок действий:
+Procedure:
 
-1. Зажигание выключено, воткнули провода.
-2. Включили зажигание (двигатель можно не заводить).
-3. Запустили монитор:
+1. Ignition off; plug in the wires.
+2. Turn ignition on (no need to start the engine).
+3. Start the serial monitor:
 
 ```bash
 pio device monitor
 ```
 
-Монитор перезапускает плату при подключении, так что начало вывода вы
-увидите. Полный цикл: 10 с + 10 с переписи, затем свип PID.
+The monitor resets the board on connect, so you will see the output from the
+beginning. Full cycle: 10 s + 10 s census, then the PID sweep.
 
-**Что должно получиться:**
+**What you should get:**
 
 ```
 == phase 1: silent census @ 100 kbit/s (K-CAN), 10 s ==
@@ -157,79 +161,82 @@ SILENT at this bitrate.
    <- 0x7E8  ...
 ```
 
-Строки `<- 0x7E8` — это ответы двигателя. Если они пошли, значит **всё
-железо и весь код работают**: кварц угадан, распайка верна, скорость верна.
-Дальше можно спокойно идти к PT-CAN.
+The `<- 0x7E8` lines are responses from the engine. If they start coming in,
+then **all hardware and all code are working**: the crystal is right, the
+wiring is right, the bitrate is right. You can safely move on to PT-CAN.
 
-Если ответов нет вообще — вернитесь к шагу 0.1 (кварц) и 0.2 (терминатор).
+If there are no responses at all — go back to Step 0.1 (crystal) and Step 0.2
+(terminator).
 
-Вывод этой фазы сохраните, он пригодится: там видно, какие стандартные PID
-машина поддерживает, включая `0x5C` (масло двигателя) и `0x6C` (по одному из
-источников — масло АКПП, не подтверждено).
+Save the output from this phase; it will be useful: it shows which standard
+PIDs the car supports, including `0x5C` (engine oil) and `0x6C` (per one
+source — ATF temperature, unconfirmed).
 
 ---
 
-## Шаг 2. Подключение к PT-CAN
+## Step 2. Connecting to PT-CAN
 
-Здесь начинается работа с проводкой, поэтому — аккуратно.
+Here we start working with the car's wiring, so proceed carefully.
 
-### Где искать
+### Where to Look
 
-Конкретная точка для E9x / E8x / E7x, из инструкции к серийному устройству
-того же назначения:
+Specific tap point for E9x / E8x / E7x, from the manual of a commercial device
+with the same purpose:
 
 | | |
 |---|---|
-| Блок | **JBBF** (он же JBE, блок предохранителей и электроники) |
-| Где | справа **под бардачком** |
-| Разъём | **синяя фишка X14271** |
-| Контакт 1 | PT-CAN **H**, провод синий/красный |
-| Контакт 2 | PT-CAN **L**, провод красный |
+| Module | **JBBF** (also known as JBE, junction box electronics / fuse box) |
+| Location | on the right, **under the glovebox** |
+| Connector | **blue connector X14271** |
+| Pin 1 | PT-CAN **H**, blue/red wire |
+| Pin 2 | PT-CAN **L**, red wire |
 
-Рядом на том же блоке стоит вторая фишка X14272 — не перепутайте, нужна
-именно синяя X14271.
+There is a second connector X14272 next to it on the same module — do not mix
+them up; you need the blue X14271.
 
-Цвета проводов приведены как дополнительная проверка: если на контакте 1
-оказался не синий с красной полосой, остановитесь и перемерьте. У разных
-годов и комплектаций возможны отличия.
+Wire colors are given as an extra sanity check: if pin 1 is not blue with a
+red stripe, stop and double-check. Differences are possible across model years
+and trim levels.
 
-### Проверка перед подключением
+### Check Before Connecting
 
-Даже с точной распиновкой стоит убедиться измерением: между контактами 1 и 2
-при выключенном зажигании должно быть около **60 Ом**.
+Even with the exact pinout, it is worth confirming with a measurement: between
+pins 1 and 2 with the ignition off there should be about **60 Ω**.
 
-Это два штатных терминатора по 120 Ом, включённых параллельно. Ни на какой
-другой паре в машине такого не будет — то есть измерение подтверждает, что
-вы попали именно в шину CAN, а не в соседние контакты. Какая именно это
-шина, скажет сканер.
+That is the two factory 120 Ω terminators in parallel. No other wire pair in
+the car will read that — so this measurement confirms you hit an actual CAN
+bus and not neighboring pins. Which exact bus it is will be shown by the
+scanner.
 
-Мерить лучше через пару минут после выключения зажигания, чтобы блоки
-успели уснуть.
+It is best to measure a couple of minutes after turning the ignition off so
+the modules have had time to go to sleep.
 
-### Как подключаться
+### How to Tap In
 
-Не режьте провода. Варианты по возрастанию аккуратности:
+Do not cut wires. Options in increasing order of neatness:
 
-- прокол изоляции щупом-иглой — быстро, но остаётся дырка;
-- back-probe: тонкий щуп с тыльной стороны разъёма, рядом с проводом;
-- переходник-разветвитель на нужный разъём, если найдёте под свой блок.
+- insulation-piercing needle probe — quick, but leaves a pinhole;
+- back-probe: a thin probe inserted from the back of the connector alongside
+  the wire;
+- inline breakout/splitter harness for the connector, if you can find one for
+  your module.
 
-Полярность: перепутать CAN H и CAN L не смертельно — шина просто не откроется,
-и перепись покажет тишину. Если на паре с ~60 Ом тишина на обеих скоростях —
-поменяйте провода местами и повторите.
+Polarity: swapping CAN H and CAN L is harmless — the bus simply will not come
+up, and the census will show silence. If a pair with ~60 Ω is silent at both
+bitrates — swap the wires and try again.
 
-Массу по-прежнему берите с кузова или с контакта 4 колодки OBD.
+As before, take ground from the chassis or from pin 4 of the OBD connector.
 
-### Запуск
+### Running
 
-Зажигание включено, лучше с заведённым двигателем — тогда вещают все блоки,
-включая EGS с температурой масла коробки.
+Ignition on, preferably with the engine running — then all modules broadcast,
+including the EGS with transmission oil temperature.
 
 ```bash
 pio device monitor
 ```
 
-**Что должно получиться:**
+**What you should get:**
 
 ```
 == phase 1: silent census @ 500 kbit/s (PT-CAN / D-CAN), 10 s ==
@@ -243,43 +250,45 @@ markers: PT-CAN-only 1, K-CAN-only 0
 => PT-CAN. lib/PtCan decoders apply. ATF temp available.
 ```
 
-Расшифровка меток: `[P]` — кадр встречается только на PT-CAN, `[K]` — только
-на K-CAN, `[B]` — на обеих, потому что шлюз его ретранслирует.
+Legend for markers: `[P]` — frame appears only on PT-CAN, `[K]` — only on
+K-CAN, `[B]` — on both, because the gateway relays it.
 
-Итоговая строка `=>` и говорит, куда вы попали.
-
----
-
-## Что прислать мне
-
-Скопируйте из монитора целиком:
-
-1. Обе таблицы переписи (100 и 500 кбит/с) с итоговыми строками.
-2. Вывод свипа PID с шага 1 — какие PID ответили.
-
-По этому я смогу:
-
-- подтвердить, что декодер температуры ATF (`0x0B5`) читает реальные байты
-  верно — сейчас он проверен только по DBC, без данных с живой машины;
-- найти топливо и температуру впуска среди неопознанных ID, если они там есть;
-- настроить аппаратные фильтры MCP2515 под то, что реально приходит.
-
-Если в таблице окажется больше 40 уникальных ID, сканер напишет
-`WARNING: table full` — сообщите, я подниму лимит.
+The final `=>` line tells you which bus you tapped into.
 
 ---
 
-## Если что-то пошло не так
+## What to Send Me
 
-| Симптом | Наиболее вероятная причина |
+Copy the full output from the serial monitor:
+
+1. Both census tables (100 and 500 kbit/s) with their summary lines.
+2. The PID sweep output from Step 1 — which PIDs responded.
+
+From this I will be able to:
+
+- confirm that the ATF temperature decoder (`0x0B5`) reads real bytes
+  correctly — right now it is verified only against DBC, with no live car
+  data;
+- find fuel and intake air temperature among unidentified IDs, if they are
+  there;
+- configure MCP2515 hardware filters for what actually arrives.
+
+If the table ends up with more than 40 unique IDs, the scanner will print
+`WARNING: table full` — let me know and I will raise the limit.
+
+---
+
+## Troubleshooting
+
+| Symptom | Most likely cause |
 |---|---|
-| `MCP2515 init FAILED` | распайка SPI, питание модуля, неверный кварц |
-| Тишина на обеих скоростях, но на OBD ответы шли | перепутаны CAN H и CAN L, либо это не шина |
-| Мусорные ID, бессмысленные значения | неверный кварц (шаг 0.1) |
-| Работает «через раз», сбоит при прогреве | не снят терминатор 120 Ом (шаг 0.2) |
-| Порт не появляется в `/dev/cu.*` | нет драйвера CH340 |
-| Монитор молчит | плата сброшена до открытия монитора — переоткройте |
+| `MCP2515 init FAILED` | SPI wiring, module power, wrong crystal |
+| Silent at both bitrates, but OBD responded | CAN H and CAN L swapped, or not a CAN bus |
+| Garbage IDs, nonsensical values | wrong crystal (Step 0.1) |
+| Works intermittently, glitches when warm | 120 Ω terminator not removed (Step 0.2) |
+| Port does not appear in `/dev/cu.*` | CH340 driver missing |
+| Monitor shows nothing | board reset before monitor opened — reopen it |
 
-Сканер работает в режиме `MCP_LISTENONLY` во время переписи: в шину машины
-он в это время не передаёт ничего. Во второй фазе он шлёт стандартные
-диагностические запросы — ровно то, что делает любой сканер за 10 долларов.
+The scanner runs in `MCP_LISTENONLY` mode during the census: it transmits
+nothing onto the car's bus during that time. In the second phase it sends
+standard diagnostic requests — the exact same thing any $10 scanner does.

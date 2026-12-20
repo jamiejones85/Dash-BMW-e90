@@ -1,90 +1,96 @@
 # BMW E90 PT-CAN Display
 
-Дополнительная приборка на Arduino Nano. Пассивно слушает моторную шину
-PT-CAN и выводит на OLED температуры охлаждающей жидкости, масла двигателя и
-**масла АКПП** и напряжение бортсети. При перегреве двигателя или коробки
-мигает светодиодом и пищит.
+Auxiliary instrument cluster based on Arduino Nano. Passively listens to the
+engine PT-CAN bus and displays coolant temperature, engine oil temperature,
+**ATF (transmission oil) temperature**, and system voltage on an OLED screen.
+Flashes an LED and beeps if the engine or transmission overheats.
 
-## Целевая машина
+## Target Vehicle
 
-**BMW E90 318i, 2011 (LCI), N46B20 бензин, АКПП ZF 6HP19.**
+**BMW E90 318i, 2011 (LCI), N46B20 petrol, ZF 6HP19 automatic transmission.**
 
-Что из этого следует:
+What this implies:
 
-- **N46 бензиновый → температура масла двигателя доступна.** Пустой байт `0xFF`
-  в `0x1D0` — особенность дизелей N47, к вам не относится.
-- **ZF 6HP19 совпадает с эталонным стендом**, с которого сняты захваты в
-  DBC-mega-merge; эталонные логи сняты с E90 LCI — то же поколение.
-- **2011 год → на контактах 6/14 колодки D-CAN**, а не PT-CAN. Переход
-  произошёл около 03/2007. К PT-CAN подключаемся не через OBD (см. ниже).
+- **N46 petrol → engine oil temperature is available.** The empty `0xFF` byte
+  in `0x1D0` is a quirk of N47 diesels and does not apply here.
+- **ZF 6HP19 matches the reference bench** used to capture logs in
+  DBC-mega-merge; the reference logs were taken from an E90 LCI — the same
+  generation.
+- **2011 model year → pins 6/14 on the OBD connector carry D-CAN**, not
+  PT-CAN. The transition happened around 03/2007. PT-CAN is tapped outside the
+  OBD port (see below).
 
-## Быстрый старт
+## Quick Start
 
 ```bash
-export PATH="$PATH:$HOME/.platformio/penv/bin"   # добавьте в ~/.zshrc
+export PATH="$PATH:$HOME/.platformio/penv/bin"   # add to ~/.zshrc
 ```
 
-| Задача | Команда |
+| Task | Command |
 |---|---|
-| Юнит-тесты на Mac (без железа) | `pio test -e native` |
-| Сборка боевой прошивки | `pio run` |
-| Прошивка | `pio run -t upload` |
-| Разведка шины | `pio run -e sniffer -t upload` |
-| Монитор порта | `pio device monitor` |
-| Симулятор дисплея (картинка) | `./sim/build.sh` |
+| Unit tests on Mac (no hardware) | `pio test -e native` |
+| Build production firmware | `pio run` |
+| Flash firmware | `pio run -t upload` |
+| Bus reconnaissance | `pio run -e sniffer -t upload` |
+| Serial monitor | `pio device monitor` |
+| Display simulator (image) | `./sim/build.sh` |
 
-## Шины E90 и что на какой лежит
+## E90 Buses and What Lives on Each
 
-Три шины, на глаз неразличимые:
+Three buses, indistinguishable by eye:
 
-| Шина | Скорость | Что даёт |
+| Bus | Speed | What it provides |
 |---|---|---|
-| **PT-CAN** | 500 кбит/с | мотор, EGS, **температура масла АКПП** |
-| K-CAN | 100 кбит/с | кузов, приборка, топливо по бакам, кнопки руля |
-| D-CAN | 500 кбит/с | диагностика, молчит пока не спросят |
+| **PT-CAN** | 500 kbit/s | engine, EGS, **ATF temperature** |
+| K-CAN | 100 kbit/s | body, cluster, fuel level per tank, steering wheel buttons |
+| D-CAN | 500 kbit/s | diagnostics, silent until queried |
 
-Устройство сделано под **PT-CAN**: только там вещается температура масла
-коробки (`0x0B5`, сигнал `TEMP_GRB`). Подключение — два провода к CAN H и
-CAN L в любом удобном месте: блок JBE, CAS, разъём у коробки.
+This device is built for **PT-CAN**: transmission oil temperature is broadcast
+only there (`0x0B5`, signal `TEMP_GRB`). Wiring is just two wires to CAN H and
+CAN L at any convenient spot: JBE module, CAS, or the connector near the
+transmission.
 
-| Параметр | Где | Состояние |
+| Parameter | Where | Status |
 |---|---|---|
-| Температура ОЖ | `0x1D0` B0 | работает |
-| Температура масла двигателя | `0x1D0` B1 | работает (бензин) |
-| **Температура масла АКПП** | `0x0B5` B7 | **работает** |
-| Напряжение бортсети | `0x3B4` | работает |
-| Температура впуска | не найдено на PT-CAN | **разведка** |
-| Топливо | `0x349` — это K-CAN | **разведка** |
+| Coolant temperature | `0x1D0` B0 | working |
+| Engine oil temperature | `0x1D0` B1 | working (petrol) |
+| **ATF temperature** | `0x0B5` B7 | **working** |
+| System voltage | `0x3B4` | working |
+| Intake air temperature | not found on PT-CAN | **reconnaissance** |
+| Fuel level | `0x349` — this is K-CAN | **reconnaissance** |
 
-Топливо по бакам в литрах есть только на K-CAN, температуры впуска в нашем
-DBC нет вообще. Места в вёрстке под оба параметра готовы и заняты прочерками.
+Fuel level per tank in liters exists only on K-CAN, and intake air temperature
+is not in our DBC at all. Slots in the layout for both parameters are ready and
+filled with dashes.
 
-### Как достать недостающее
+### How to Get What Is Missing
 
-На PT-CAN, помимо вещания, есть **адресный UDS-канал** к блокам напрямую:
+In addition to broadcasts, PT-CAN has an **addressed UDS channel** directly to
+modules:
 
-| Блок | Запрос | Ответ |
+| Module | Request | Response |
 |---|---|---|
-| DME (двигатель) | `0x600` | `0x608` |
+| DME (engine) | `0x600` | `0x608` |
 | EGS (ZF 6HP19) | `0x604` | `0x60C` |
 | DSC (ABS) | `0x612` | `0x61A` |
 
-Туда шлётся сервис UDS `0x22` с идентификатором данных. По DBC, `0x60C`
-держит адаптации коробки и калибровки температуры ATF. Идентификаторы
-публично не документированы — нащупываются сканером на живой машине.
+You send UDS service `0x22` with a data identifier there. According to the DBC,
+`0x60C` holds transmission adaptations and ATF temperature calibrations. The
+identifiers are not publicly documented — they have to be probed with a scanner
+on a live car.
 
-## Разведка перед установкой
+## Reconnaissance Before Installation
 
-Пошаговая инструкция для работы на машине — от проверок на столе до
-подключения к PT-CAN: **[docs/field-test.md](docs/field-test.md)**.
+Step-by-step guide for working on the car — from bench checks to tapping into
+PT-CAN: **[docs/field-test.md](docs/field-test.md)**.
 
 ```bash
 pio run -e sniffer -t upload && pio device monitor
 ```
 
-Сканер дважды по 10 секунд слушает молча — на 100 и на 500 кбит/с, потому что
-на неверной скорости любая шина выглядит немой. Затем печатает словарь ID и
-сверяет его с маркерами известной принадлежности:
+The scanner listens silently twice for 10 seconds — at 100 and at 500 kbit/s —
+because any bus looks dead at the wrong baud rate. Then it prints a dictionary
+of IDs and checks it against markers with known bus membership:
 
 ```
 0x1D0   412   8B FF 6A C8 ...   <- [B] EngineData coolant/oil
@@ -93,274 +99,282 @@ markers: PT-CAN-only 1, K-CAN-only 0
 => PT-CAN. lib/PtCan decoders apply. ATF temp available.
 ```
 
-`[P]` — только PT-CAN, `[K]` — только K-CAN, `[B]` — есть на обеих (DME
-вещает, шлюз ретранслирует). Дальше свип стандартных PID `0x00..0xA0`.
+`[P]` — PT-CAN only, `[K]` — K-CAN only, `[B]` — present on both (DME
+broadcasts, the gateway relays). Next is a sweep of standard PIDs `0x00..0xA0`.
 
-## Структура
+## Structure
 
 ```
-include/pins.h          распиновка, единственное место с номерами ног
-lib/PtCan/              декодер PT-CAN — используется прошивкой
-lib/Screen/             вёрстка экрана на C-API u8g2, общая с симулятором
-lib/Alerts/             пороги предупреждений
-lib/BtnLearn/           поиск кнопки руля в потоке кадров
-lib/KCan/               декодер K-CAN — резерв, если переедем на кузовную шину
-lib/Obd/                клиент OBD-II — резерв, если вернёмся к колодке
-lib/Buttons/            антидребезг — резерв под кнопки
-src/main.cpp            склейка железа: приём, отрисовка, индикация
-src/sniffer.cpp         разведка шины и свип PID
-docs/field-test.md      инструкция по разведке на машине
-docs/enclosure.md       эскиз корпуса под 3D-печать
-docs/wiring.md          распайка и порядок сборки
-docs/components.md      справка по компонентам и работе с ними
-docs/cluster-menu.md    скрытое меню приборки: что показывает штатно
-docs/rad2-coding.md     магнитола RAD2: почему не кодируется, индексы
-docs/references.md      внешние источники и что каждый дал
-docs/diag-jobs.md       запросы к блокам, извлечённые из SP-Daten
-tools/sgbd_extract.py   извлекатель телеграмм из SGBD
-cad/enclosure.scad      параметрическая модель корпуса (OpenSCAD)
-cad/enclosure.stl       готовая модель для 3D-печати
-sim/                    симулятор дисплея для macOS
-test/                   нативные тесты (70 шт.: btnlearn 11, diag 10, kcan 14, obd 17, ptcan 11, ui 7)
+include/pins.h          pinout, the single place with pin numbers
+lib/PtCan/              PT-CAN decoder — used by the firmware
+lib/Screen/             screen layout on u8g2 C API, shared with the simulator
+lib/Alerts/             warning thresholds
+lib/BtnLearn/           steering wheel button discovery in the frame stream
+lib/KCan/               K-CAN decoder — fallback if we move to the body bus
+lib/Obd/                OBD-II client — fallback if we return to the OBD port
+lib/Buttons/            debounce — reserve for buttons
+src/main.cpp            hardware glue: reception, rendering, indication
+src/sniffer.cpp         bus reconnaissance and PID sweep
+docs/field-test.md      in-car reconnaissance guide
+docs/enclosure.md       3D-printable enclosure sketch
+docs/wiring.md          wiring and assembly order
+docs/components.md      component reference and handling notes
+docs/cluster-menu.md    hidden cluster menu: what it shows natively
+docs/rad2-coding.md     RAD2 head unit: why it won't code, indices
+docs/references.md      external sources and what each contributed
+docs/diag-jobs.md       module requests extracted from SP-Daten
+tools/sgbd_extract.py   telegram extractor from SGBD
+cad/enclosure.scad      parametric enclosure model (OpenSCAD)
+cad/enclosure.stl       ready-to-print 3D model
+sim/                    display simulator for macOS
+test/                   native tests (70 total: btnlearn 11, diag 10, kcan 14, obd 17, ptcan 11, ui 7)
 ```
 
-Всё, что имеет смысл тестировать, лежит в `lib/` и не зависит от Arduino,
-поэтому `pio test -e native` выполняется прямо на хосте за пару секунд. `src/` —
-тонкий слой поверх железа (Arduino Core), он изолирован от тестов.
+Everything worth testing lives in `lib/` and has no Arduino dependency, so
+`pio test -e native` runs right on the host in a couple of seconds. `src/` is a
+thin layer over hardware (Arduino Core), isolated from tests.
 
-`lib/KCan`, `lib/Obd` и `lib/Buttons` в текущую прошивку не линкуются и флеш
-не занимают, но покрыты тестами и готовы к подключению.
+`lib/KCan`, `lib/Obd`, and `lib/Buttons` are not linked into the current
+firmware and occupy no flash, but they are covered by tests and ready to wire
+in.
 
-### Откуда взяты определения сигналов
+### Where Signal Definitions Come From
 
-Из репозитория **DBC-mega-merge** (`bmw_e9x_e8x1_merged.dbc`). Это сведённый
-DBC по E8x/E9x, собранный из opendbc, loopybunny.co.uk и форумных источников и
-дополненный захватами с живой машины и HIL-стенда.
+From the **DBC-mega-merge** repository (`bmw_e9x_e8x1_merged.dbc`). This is a
+merged DBC for E8x/E9x assembled from opendbc, loopybunny.co.uk, and forum
+sources, supplemented by captures from a live car and a HIL bench.
 
-Кадры DME проверены на **реальных байтах** (зафиксированы как эталонные
-константы в фикстурах `test/test_ptcan.cpp` и `test/test_kcan.cpp`) — это самые
-частые значения из реальных логов CAN:
+DME frames are verified against **real bytes** (recorded as reference constants
+in the `test/test_ptcan.cpp` and `test/test_kcan.cpp` fixtures) — these are the
+most frequent values from actual CAN logs:
 
-| Кадр | Захваченные байты | Результат декодера |
+| Frame | Captured bytes | Decoder result |
 |---|---|---|
-| `0x1D0` | `8B FF 6A C8 ...` | ОЖ 91 °C, масло отсутствует (`0xFF`, N47) |
-| `0x3B4` | `CB F3 00 FC ...` | 14.57 В |
+| `0x1D0` | `8B FF 6A C8 ...` | coolant 91 °C, oil absent (`0xFF`, N47) |
+| `0x3B4` | `CB F3 00 FC ...` | 14.57 V |
 
-Кадр EGS `0x0B5` на K-CAN не выходит, поэтому байтов с живой машины у нас
-нет: его декодер проверен **только по DBC** — разрядность, смещение и
-формула. Это единственная непроверенная эмпирически часть.
+The EGS `0x0B5` frame does not appear on K-CAN, so we do not have live-car
+bytes for it: its decoder is verified **against the DBC only** — bit width,
+offset, and formula. This is the only part not empirically verified.
 
-Полезные соседи по теме [github.com/topics/e90](https://github.com/topics/e90):
+Useful neighboring projects at [github.com/topics/e90](https://github.com/topics/e90):
 
-| Репозиторий | Чем полезен |
+| Repository | Why it's useful |
 |---|---|
-| `veikkos/e90-can-cluster` | распиновка разъёма приборки, предупреждение про терминатор |
-| `Maseg535/E90-and-e8x-DBC-mega-merge-project` | тот самый DBC, который мы используем |
-| `ilicmiljan/open-can-controller` | управление приборкой E9x по K-CAN через KWP2000 |
+| `veikkos/e90-can-cluster` | cluster connector pinout, termination resistor warning |
+| `Maseg535/E90-and-e8x-DBC-mega-merge-project` | the exact DBC we use |
+| `ilicmiljan/open-can-controller` | controlling the E9x cluster over K-CAN via KWP2000 |
 
-## Распиновка
+## Pinout
 
-| Ножка | Назначение | Примечание |
+| Pin | Function | Note |
 |---|---|---|
-| D2 | MCP2515 INT | нужен именно D2 или D3 (INT0/INT1) |
-| D6 | WS2812B DIN | один диод |
-| D9 | KY-006 зуммер | пассивный, работает через `tone()` |
+| D2 | MCP2515 INT | must be D2 or D3 (INT0/INT1) |
+| D6 | WS2812B DIN | single LED |
+| D9 | KY-006 buzzer | passive, driven via `tone()` |
 | D10 | MCP2515 CS | |
-| D11/D12/D13 | SPI MOSI/MISO/SCK | аппаратный SPI, не переназначить |
-| A4 / A5 | I2C SDA / SCL | OLED, адрес 0x3C |
-| D3, D4, D5, D7 | резерв под TTP-223 | не используется |
+| D11/D12/D13 | SPI MOSI/MISO/SCK | hardware SPI, cannot be reassigned |
+| A4 / A5 | I2C SDA / SCL | OLED, address 0x3C |
+| D3, D4, D5, D7 | reserve for TTP-223 | unused |
 
-Питание: один Mini360 с 12 В бортсети на 5 В. Второй модуль, четыре кнопки,
-четыре светодиода из пяти и BME280 — запас на будущее, в сборке не участвуют.
+Power: one Mini360 stepping 12 V vehicle power down to 5 V. The second module,
+four buttons, four of the five LEDs, and BME280 are spares for the future and
+not used in the build.
 
-Полная распайка, цепочка питания и порядок первого включения —
+Full wiring, power chain, and first power-on sequence —
 **[docs/wiring.md](docs/wiring.md)**.
 
-Компоновка в корпусе под 3D-печать — **[docs/enclosure.md](docs/enclosure.md)**:
-план дна, разрез, крышка и настройки печати.
+Layout inside the 3D-printable enclosure — **[docs/enclosure.md](docs/enclosure.md)**:
+floor plan, cross-section, lid, and print settings.
 
-## Симулятор дисплея
+## Display Simulator
 
 ```bash
 ./sim/build.sh          # -> sim/out/screens.png
 ```
 
-Рисует все состояния экрана в картинку, без железа и без машины. Это не макет:
-симулятор гоняет **тот же самый `lib/Screen`**, что и прошивка, поверх C-ядра
-u8g2, собранного под macOS. Разъехаться с реальным выводом он не может по
-построению.
+Renders all screen states into an image, with no hardware and no car. This is
+not a mockup: the simulator runs **the exact same `lib/Screen`** as the
+firmware, on top of the u8g2 C core compiled for macOS. By construction, it
+cannot drift from the real output.
 
-На AVR u8g2 рисует по страницам в буфер на 128 байт, на хосте — в полный буфер
-128×64, куда симулятор заглядывает напрямую. Дисплей и шина не нужны, колбэки
-вывода заглушены. Дальше буфер раскрашивается по физическому делению матрицы:
-строки 0–15 жёлтым, 16–63 синим.
+On AVR, u8g2 draws page-by-page into a 128-byte buffer; on the host, it draws
+into a full 128×64 buffer that the simulator inspects directly. No display or
+bus is needed; output callbacks are stubbed out. Then the buffer is colorized
+according to the physical split of the matrix: rows 0–15 in yellow, 16–63 in
+blue.
 
-Именно поэтому `lib/Screen` написан на **C-API u8g2**, а не на Arduino-обёртке
-`U8g2lib.h`: C-ядро переносимо, а обёртка тянет за собой `Print` и весь
-Arduino. Побочная выгода — форматирование чисел там сделано вручную, без
-`sprintf`, который на AVR стоит около полутора килобайт.
+That is why `lib/Screen` is written against the **u8g2 C API** rather than the
+Arduino wrapper `U8g2lib.h`: the C core is portable, while the wrapper drags in
+`Print` and all of Arduino. A side benefit is manual number formatting, without
+`sprintf`, which costs about 1.5 KB on AVR.
 
-Сценарии перечислены в `build_scenarios()` в `sim/sim_main.cpp`. Первая сборка
-компилирует C-ядро u8g2 и кэширует объектники в `sim/out/`, дальше мгновенно.
+Scenarios are listed in `build_scenarios()` in `sim/sim_main.cpp`. The first
+build compiles the u8g2 C core and caches object files in `sim/out/`; subsequent
+builds are instant.
 
-## Грабли
+## Pitfalls
 
-Собрано по ходу разработки. Большинство пунктов стоили бы вечера отладки.
+Collected during development. Most items would have cost an evening of
+debugging.
 
-### Без аппаратных фильтров MCP2515 кадры теряются молча
+### Without MCP2515 Hardware Filters, Frames Are Dropped Silently
 
-PT-CAN на 500 кбит/с даёт порядка 1500–2000 кадров в секунду. У MCP2515 два
-приёмных буфера, и Nano разгребает их по SPI — без фильтров переполнение
-гарантировано, причём **без единого признака в логах**.
+PT-CAN at 500 kbit/s produces roughly 1500–2000 frames per second. The MCP2515
+has two receive buffers, and the Nano drains them over SPI — without filters,
+overflow is guaranteed, and **with zero signs in the logs**.
 
-Прошивка настраивает маски `0x7FF` (точное совпадение всех 11 бит) и все шесть
-фильтров. Нужных ID сейчас три, остальные фильтры дублируют последний: пустой
-фильтр пропускал бы всё подряд. Три свободных — запас под то, что найдёт
-разведка. Список в `kWanted` в `src/main.cpp`.
+The firmware configures masks of `0x7FF` (exact match of all 11 bits) and all
+six filters. Currently three IDs are needed; the remaining filters duplicate the
+last one because an empty filter would let everything through. The three free
+slots are spare for whatever reconnaissance finds. The list is in `kWanted` in
+`src/main.cpp`.
 
-### FastLED.show() нельзя дёргать в каждом проходе loop()
+### FastLED.show() Must Not Be Called on Every loop() Pass
 
-На AVR `show()` запрещает прерывания на всё время передачи данных в ленту.
-Если вызывать его безусловно каждый проход, процессор проводит с
-запрещёнными прерываниями почти всё время. Последствия неочевидные и
-неприятные: **начинает отставать `millis()`** — а на нём висит вся логика
-протухания данных, — ломается `tone()`, которому нужен таймерный ISR, и
-страдает приём по I2C.
+On AVR, `show()` disables interrupts for the entire duration of shifting data
+to the strip. If called unconditionally on every pass, the CPU spends almost
+all its time with interrupts disabled. The consequences are subtle and nasty:
+**`millis()` starts lagging** — and all data-staleness logic depends on it —
+`tone()` breaks because it needs a timer ISR, and I2C reception suffers.
 
-Правильно — вызывать только при смене состояния светодиода. Мигание с
-периодом 400 мс даёт пару вызовов в секунду вместо тысяч. Реализовано в
-`update_alerts()` в `src/main.cpp` через сравнение с прошлым состоянием.
+The right approach is to call it only when the LED state changes. Blinking with
+a 400 ms period gives a couple of calls per second instead of thousands.
+Implemented in `update_alerts()` in `src/main.cpp` by comparing against the
+previous state.
 
-### Сторожевой таймер и загрузчик
+### Watchdog Timer and Bootloader
 
-`wdt_enable(WDTO_2S)` в конце `setup()`, `wdt_reset()` в начале `loop()`.
-Устройство живёт в машине без присмотра, зависший блок там никто не
-перезагрузит.
+`wdt_enable(WDTO_2S)` at the end of `setup()`, `wdt_reset()` at the start of
+`loop()`. The device lives in a car unattended; nobody will reboot a hung unit
+there.
 
-Работает это безопасно **только потому, что плата на новом загрузчике**
-(Optiboot, `board = nanoatmega328new`): он сбрасывает флаг `WDRF` и снимает
-таймер при старте. Со старым загрузчиком срабатывание сторожевого таймера
-загоняло плату в бесконечную перезагрузку, и спасала только перепрошивка
-программатором.
+This works safely **only because the board has the new bootloader** (Optiboot,
+`board = nanoatmega328new`): it clears the `WDRF` flag and disables the timer
+on startup. With the old bootloader, a watchdog trigger sent the board into an
+infinite reboot loop, recoverable only by reflashing via an ISP programmer.
 
-В `sniffer` сторожевой таймер намеренно не включён: его фазы переписи длятся
-по 10 секунд в одном блокирующем цикле, и таймер пришлось бы сбрасывать
-изнутри. Инструмент запускается под присмотром, смысла в нём нет.
+In `sniffer`, the watchdog is intentionally disabled: its enumeration phases
+run for 10 seconds inside a single blocking loop, so the timer would have to be
+reset from inside. The tool is run attended, so there is no point.
 
-### Терминатор 120 Ом на модуле MCP2515 надо снять
+### Remove the 120 Ohm Terminator on the MCP2515 Module
 
-Дешёвые платы приходят с напаянным резистором 120 Ом между CAN H и CAN L. Он
-нужен при построении шины с нуля и **вреден при подключении к существующей**:
-у исправной шины уже есть два своих терминатора, суммарно 60 Ом. Третий
-опускает сопротивление до 40 Ом, и связь начинает сыпаться.
+Cheap boards ship with a 120 Ohm resistor soldered between CAN H and CAN L. It
+is needed when building a bus from scratch and **harmful when connecting to an
+existing one**: a healthy bus already has its own two terminators, totaling
+60 Ohm. A third drops the resistance to 40 Ohm, and communication starts
+flaking out.
 
-Симптом коварный: работает «через раз» или падает при прогреве. Проверяется
-мультиметром на обесточенном модуле между CAN H и CAN L — увидите ~120 Ом,
-резистор надо выпаять (на части плат вместо него перемычка).
+The symptom is sneaky: it works intermittently or drops out when warmed up.
+Check with a multimeter across CAN H and CAN L on an unpowered module — if you
+see ~120 Ohm, desolder the resistor (some boards have a jumper instead).
 
-Источник: README проекта
+Source: README of
 [veikkos/e90-can-cluster](https://github.com/veikkos/e90-can-cluster) —
-«There should NOT be 120 Ohm termination in the CAN bus adapter».
+"There should NOT be 120 Ohm termination in the CAN bus adapter".
 
-### mcp_can хочет `unsigned long`, а не `uint32_t`
+### mcp_can Wants `unsigned long`, Not `uint32_t`
 
-`readMsgBuf()` объявлен как `readMsgBuf(INT32U *id, ...)`, где `INT32U` — это
-`unsigned long`. На AVR `uint32_t` и `unsigned long` — один и тот же тип,
-поэтому `uint32_t id` собирается без нареканий, **но**:
+`readMsgBuf()` is declared as `readMsgBuf(INT32U *id, ...)`, where `INT32U` is
+`unsigned long`. On AVR, `uint32_t` and `unsigned long` are the same type, so
+`uint32_t id` compiles without complaint, **but**:
 
-- IntelliSense в VS Code разбирает файл в модели хоста, где `uint32_t` это
-  `unsigned int`, и ругается «нет перегрузки» при зелёном `pio run`;
-- на STM32 и ESP32 `uint32_t` тоже `unsigned int`, и там это станет настоящей
-  ошибкой компиляции.
+- VS Code IntelliSense parses the file using the host model, where `uint32_t`
+  is `unsigned int`, and complains "no overload" even when `pio run` is green;
+- on STM32 and ESP32, `uint32_t` is also `unsigned int`, and there it becomes
+  a real compile error.
 
-Поэтому во всех вызовах переменная объявлена как `unsigned long`. Правка
-`.vscode/c_cpp_properties.json` не помогает: файл генерируется заново.
+Therefore, the variable is declared as `unsigned long` in every call. Editing
+`.vscode/c_cpp_properties.json` does not help: the file is regenerated.
 
-### MCP2515: кварц 8 или 16 МГц
+### MCP2515: 8 or 16 MHz Crystal
 
-В `platformio.ini` стоит `-D MCP2515_CRYSTAL_MHZ=8`. Дешёвые платы выпускают
-с обоими кварцами — **посмотрите маркировку на кристалле** и поправьте флаг.
-При неверном значении тайминги бит-рейта считаются неправильно, и CAN либо не
-поднимется, либо будет сыпать мусором.
+`platformio.ini` sets `-D MCP2515_CRYSTAL_MHZ=8`. Cheap boards are made with
+both crystals — **check the marking on the crystal** and adjust the flag. If
+the value is wrong, bitrate timings are calculated incorrectly, and CAN either
+fails to come up or spits out garbage.
 
-### Байт масла двигателя может быть `0xFF`
+### Engine Oil Byte May Be `0xFF`
 
-На дизелях N47 `0x1D0` B1 всегда `0xFF`. Наивная формула `raw - 48` дала бы
-207 °C и постоянную ложную тревогу перегрева, поэтому декодер это значение
-отбрасывает. На вашем N46 байт должен быть живым.
+On N47 diesels, `0x1D0` B1 is always `0xFF`. The naive formula `raw - 48` would
+give 207 °C and a constant false overheat alarm, so the decoder discards this
+value. On your N46, the byte should be live.
 
-### Жёлто-синий OLED: граница на строке 16
+### Yellow-Blue OLED: Boundary at Row 16
 
-Двухцветность физическая, а не программная: строки 0–15 всегда жёлтые, 16–63
-всегда синие, границу не подвинуть. Крупный шрифт, поставленный без учёта
-этого, разрезается пополам и выглядит как брак.
+The dual-color split is physical, not software: rows 0–15 are always yellow,
+16–63 are always blue, and the boundary cannot be moved. A large font placed
+without accounting for this gets sliced in half and looks defective.
 
-Вёрстка это учитывает: жёлтая полоса отдана под статус, все данные лежат
-целиком ниже строки 16, четыре строки с baseline 27 / 38 / 49 / 60.
+The layout accounts for this: the yellow strip is dedicated to status, and all
+data lies completely below row 16 — four lines with baselines 27 / 38 / 49 / 60.
 
-### tone() и FastLED делят прерывания
+### tone() and FastLED Share Interrupts
 
-`tone()` на AVR всегда занимает Timer2 независимо от выбранной ноги, а
-`FastLED.show()` кратко запрещает прерывания. На одном диоде пауза мизерная,
-но если услышите щелчки в писке — причина здесь.
+`tone()` on AVR always uses Timer2 regardless of the chosen pin, and
+`FastLED.show()` briefly disables interrupts. With a single LED the pause is
+tiny, but if you hear clicks in the beep, this is why.
 
-### Mini360 настраивается до подключения нагрузки
+### Configure the Mini360 Before Connecting the Load
 
-Подстроечник выставляется **до** того, как к выходу подключена электроника.
-Иначе на выходе может оказаться входное напряжение, и Nano вместе с дисплеем
-уходит в утиль за секунду.
+Set the trimpot **before** connecting any electronics to the output. Otherwise
+the input voltage may appear at the output, and the Nano along with the display
+is fried in a second.
 
-### Прочее
+### Miscellaneous
 
-- Плата с TYPE-C и CH340 — почти всегда **new bootloader** (115200), отсюда
-  `board = nanoatmega328new`. Со старым `nanoatmega328` прошивка не зальётся.
-- Если порт не появляется в `ls /dev/cu.*`, нужен драйвер CH340:
+- A board with USB-C and CH340 is almost always **new bootloader** (115200),
+  hence `board = nanoatmega328new`. With the old `nanoatmega328`, firmware will
+  not upload.
+- If the port does not appear in `ls /dev/cu.*`, you need the CH340 driver:
   `brew install --cask wch-ch34x-usb-serial-driver`.
-- Основная прошивка не открывает Serial и **ничего не передаёт в шину**
-  (`MCP_LISTENONLY`). Для отладки пользуйтесь env `sniffer`.
+- The main firmware does not open Serial and **never transmits on the bus**
+  (`MCP_LISTENONLY`). Use the `sniffer` env for debugging.
 
-## Память
+## Memory
 
 ```
 RAM:   54.4% (1114 / 2048)
 Flash: 60.5% (18580 / 30720)
 ```
 
-Запаса ~12 КБ флеша. Полнокадровый режим U8g2 (буфер 1024 байта) на Nano не
-помещается, поэтому используется page-режим: буфер 128 байт, отрисовка циклом
-`firstPage()/nextPage()`.
+About 12 KB of flash headroom. Full-frame U8g2 mode (1024-byte buffer) does
+not fit on a Nano, so page mode is used: 128-byte buffer drawn in a
+`firstPage()/nextPage()` loop.
 
-### Что сколько стоит
+### What Costs How Much
 
-Замерено на этом проекте, каждый пункт — отдельная сборка:
+Measured on this project, each item a separate build:
 
-| Что | Flash |
+| Item | Flash |
 |---|---|
-| Библиотека FastLED | **3018 байт** |
-| Печать `float` (`print(x, 1)`) | **758 байт** |
-| Крупный шрифт `logisoso20_tn` | 402 байта |
-| `Serial.begin()` | 106 байт |
+| FastLED library | **3018 bytes** |
+| Printing `float` (`print(x, 1)`) | **758 bytes** |
+| Large font `logisoso20_tn` | 402 bytes |
+| `Serial.begin()` | 106 bytes |
 
-FastLED — самый дорогой компонент, и это плата за **саму библиотеку**, а не за
-диоды: каждый стоит 3 байта RAM, разница между одним и пятью — двенадцать
-байт. Для единственного светодиода 3 КБ расточительно; альтернатива — ручной
-бит-бэнг WS2812 примерно на 100 байт, но там критичные тайминги.
+FastLED is the most expensive component, and that cost is for **the library
+itself**, not the LEDs: each LED takes 3 bytes of RAM, so the difference between
+one and five is twelve bytes. For a single LED, 3 KB is wasteful; the
+alternative is manual WS2812 bit-banging in roughly 100 bytes, though timings
+are critical there.
 
-Печать float тянет `dtostrf`. В проекте она не используется: значения хранятся
-целыми в десятых долях и печатаются вручную.
+Printing floats pulls in `dtostrf`. The project does not use it: values are
+stored as integers in tenths and printed manually.
 
-### Стоит ли покупать «расширение памяти»
+### Is It Worth Buying "Memory Expansion"?
 
-**Нет — для этой задачи такого модуля не существует.** ATmega328P построен по
-гарвардской архитектуре и выполняет код **только из внутренней флеш-памяти**.
-SD-карта, EEPROM, SPI-флешка хранят *данные*, а не исполняемый код.
+**No — no such module exists for this task.** ATmega328P uses a Harvard
+architecture and executes code **only from internal flash memory**. SD cards,
+EEPROM, and SPI flash store *data*, not executable code.
 
-Если проект перерастёт 32 КБ, вариант один — сменить плату:
+If the project outgrows 32 KB, there is only one option — change the board:
 
-| Плата | Флеш / RAM | Что переделать |
+| Board | Flash / RAM | What to change |
 |---|---|---|
-| **Mega 2560 Pro Mini** | 256 КБ / 8 КБ | только номера ног, логика 5 В |
-| **STM32F103 «Blue Pill»** | 64–128 КБ / 20 КБ | встроенный CAN, логика 3.3 В |
-| **ESP32** | 4 МБ / 520 КБ | встроенный CAN, Wi-Fi, логика 3.3 В |
+| **Mega 2560 Pro Mini** | 256 KB / 8 KB | pin numbers only, 5 V logic |
+| **STM32F103 "Blue Pill"** | 64–128 KB / 20 KB | built-in CAN, 3.3 V logic |
+| **ESP32** | 4 MB / 520 KB | built-in CAN, Wi-Fi, 3.3 V logic |
 
-При нынешних 60 % это теоретически.
+At the current 60%, that is purely theoretical.

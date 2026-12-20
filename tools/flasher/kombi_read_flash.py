@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
-"""Чтение памяти приборки BMW (KOMBI / KOMB87) через EDIABAS api32.dll.
+"""Read BMW instrument cluster (KOMBI / KOMB87) memory via EDIABAS api32.dll.
 
-Читает произвольный диапазон через штатный джоб `SPEICHER_LESEN`
-(KWP2000 `$23` ReadMemoryByAddress) и складывает результат в raw `.bin`.
+Reads an arbitrary address range via the standard `SPEICHER_LESEN` job
+(KWP2000 `$23` ReadMemoryByAddress) and writes the result to a raw `.bin`.
 
-Зачем именно так: телетрамму собирает сам SGBD `KOMB87.prg`, поэтому
-реализовывать транспорт не нужно — EDIABAS делает всё сам. Скрипт только
-крутит джоб по адресам и склеивает ответы.
+Why this approach: the `KOMB87.prg` SGBD builds the telegram itself, so
+there is no need to implement the transport — EDIABAS handles everything.
+The script only loops the job over addresses and concatenates the responses.
 
-Целевые сегменты (`SEG_BYTE` из таблицы `SPEICHERSEGMENT`):
+Target segments (`SEG_BYTE` from the `SPEICHERSEGMENT` table):
     0x00 LAR, 0x01 ROMI, 0x02 ROMX, 0x03 NVRAM, 0x04 RAMIS,
     0x05 RAMXX, 0x06 FLASH, 0x07 UIFM, 0x08 VODM, 0x09 FLASHX, 0x0B RAMIL
 
-Требования:
-    * Windows с установленными BMW Standard Tools (EDIABAS);
-    * **32-битный** Python (pydiabas грузит api32.dll);
+Requirements:
+    * Windows with BMW Standard Tools (EDIABAS) installed;
+    * **32-bit** Python (pydiabas loads api32.dll);
     * `pip install pydiabas`.
 
-Примеры:
+Examples:
     python kombi_read_flash.py --check
     python kombi_read_flash.py --ident
     python kombi_read_flash.py --segment FLASH --start 0xFFC000 --end 0x1000000 \\
@@ -39,7 +39,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-# Кандидаты имени ЭБУ: EDIABAS резолвит имя в <имя>.prg в C:\EDIABAS\Ecu
+# Candidate ECU names: EDIABAS resolves the name to <name>.prg in C:\EDIABAS\Ecu
 CANDIDATE_ECUS = ["KOMB87", "KOMBI", "KOMB87.PRG", "KOMBI.PRG"]
 
 
@@ -48,39 +48,39 @@ def info(msg: str) -> None:
 
 
 def fail(msg: str) -> None:
-    print(f"ОШИБКА: {msg}", file=sys.stderr, flush=True)
+    print(f"ERROR: {msg}", file=sys.stderr, flush=True)
     raise SystemExit(1)
 
 
 class EcuError(RuntimeError):
-    """EDIABAS вернул ошибку по джобу (или SGBD не найден)."""
+    """EDIABAS returned a job error (or the SGBD was not found)."""
 
 
 # --------------------------------------------------------------------------
-# Проверка окружения
+# Environment check
 
 def check_environment() -> int:
     bits = struct.calcsize("P") * 8
-    info(f"Python: {sys.version.split()[0]}, разрядность {bits}")
+    info(f"Python: {sys.version.split()[0]}, {bits}-bit")
     ok = True
 
     if sys.platform != "win32":
-        info("  ! это не Windows — api32.dll доступен только там")
+        info("  ! this is not Windows — api32.dll is only available there")
         ok = False
 
     if bits != 32:
-        info("  ! нужен 32-битный Python: pydiabas грузит api32.dll.")
-        info("    Установите 32-битный Python и запускайте через `py -3-32`.")
+        info("  ! 32-bit Python is required: pydiabas loads api32.dll.")
+        info("    Install 32-bit Python and run with `py -3-32`.")
         ok = False
     else:
-        info("  разрядность подходит для api32.dll")
+        info("  bitness is compatible with api32.dll")
 
     try:
         import pydiabas  # noqa: F401
-        info(f"pydiabas: найден ({Path(pydiabas.__file__).parent})")
+        info(f"pydiabas: found ({Path(pydiabas.__file__).parent})")
     except Exception as exc:  # noqa: BLE001
-        info(f"  ! pydiabas не найден: {exc}")
-        info("    установите: py -3-32 -m pip install pydiabas")
+        info(f"  ! pydiabas not found: {exc}")
+        info("    install: py -3-32 -m pip install pydiabas")
         ok = False
 
     if ok:
@@ -88,23 +88,23 @@ def check_environment() -> int:
             from ctypes.util import find_library
             dll = find_library("api32")
             if dll is None:
-                info("  ! api32.dll не найден в PATH. Обычно он лежит в")
-                info("    C:\\EDIABAS\\BIN — добавьте этот каталог в PATH.")
+                info("  ! api32.dll not found in PATH. It is usually located in")
+                info("    C:\\EDIABAS\\BIN — add this directory to PATH.")
                 ok = False
             else:
                 info(f"api32.dll: {dll}")
         except Exception as exc:  # noqa: BLE001
-            info(f"  ! не удалось найти api32.dll: {exc}")
+            info(f"  ! failed to locate api32.dll: {exc}")
             ok = False
 
     return 0 if ok else 2
 
 
 # --------------------------------------------------------------------------
-# Работа с EDIABAS
+# EDIABAS interface
 
 class Kombi:
-    """Тонкая обёртка над pydiabas: инициализация, джобы, ожидание."""
+    """Thin wrapper over pydiabas: init, jobs, waiting."""
 
     def __init__(self, ecu: str, timeout_s: float = 30.0) -> None:
         from pydiabas.ediabas import EDIABAS
@@ -127,16 +127,16 @@ class Kombi:
         self.close()
 
     def _wait_ready(self) -> None:
-        """apiJob асинхронный: ждём, пока EDIABAS освободится."""
+        """apiJob is asynchronous: wait until EDIABAS becomes ready."""
         deadline = time.monotonic() + self.timeout_s
         while True:
             state = int(getattr(self.api.state(), "value", self.api.state()))
             if state == 1:  # READY
                 return
-            if state in (2, 3):  # BREAK or ERROR: джоб завершился с ошибкой
+            if state in (2, 3):  # BREAK or ERROR: job finished with an error
                 return
             if time.monotonic() > deadline:
-                raise EcuError(f"таймаут ожидания EDIABAS ({self.timeout_s} с)")
+                raise EcuError(f"EDIABAS wait timeout ({self.timeout_s} s)")
             time.sleep(0.01)
 
     def run_job(self, job: str, params: str = "") -> None:
@@ -144,7 +144,7 @@ class Kombi:
         self._wait_ready()
         code = self.api.errorCode()
         if code:
-            raise EcuError(f"джоб {job}({params}) — код {code}: {self.api.errorText()}")
+            raise EcuError(f"job {job}({params}) — code {code}: {self.api.errorText()}")
 
     def result_text(self, name: str) -> str:
         try:
@@ -169,14 +169,14 @@ class Kombi:
         return out
 
     def read_block(self, segment: str, address: int, count: int) -> bytes:
-        """Один вызов SPEICHER_LESEN."""
+        """Single SPEICHER_LESEN call."""
         self.run_job("SPEICHER_LESEN", f"{segment};0x{address:06X};{count}")
         status = self.result_text("JOB_STATUS")
         if status and status.upper() != "OKAY":
             if "SUBFUNCTION_NOT_SUPPORTED" in status.upper() and segment.upper() != "LAR":
-                raise EcuError(f"JOB_STATUS={status} (в E90 используйте --segment LAR)")
+                raise EcuError(f"JOB_STATUS={status} (on E90 use --segment LAR)")
             raise EcuError(f"JOB_STATUS={status}")
-        # Обход бага pydiabas (resultBinary обрезает данные на первом нулевом байте \x00)
+        # Workaround for pydiabas bug (resultBinary truncates data at the first null byte \x00)
         import ctypes
         from pydiabas.ediabas import api32, statics
         buf = ctypes.create_string_buffer(statics.API_MAX_TEXT)
@@ -194,19 +194,19 @@ class Kombi:
 
 
 def connect(ecu: str, timeout_s: float) -> Kombi:
-    """Подключается к ЭБУ; при ecu='auto' перебирает известные имена."""
+    """Connect to the ECU; when ecu='auto', try known candidate names."""
     if ecu.lower() != "auto":
         kombi = Kombi(ecu, timeout_s)
-        kombi.ident()  # сразу проверяем, что SGBD найден и ЭБУ отвечает
+        kombi.ident()  # verify immediately that the SGBD is found and the ECU responds
         return kombi
 
-    last: str = "нет попыток"
+    last: str = "no attempts"
     for candidate in CANDIDATE_ECUS:
         try:
-            info(f"  пробую ЭБУ '{candidate}' …")
+            info(f"  trying ECU '{candidate}' …")
             kombi = Kombi(candidate, timeout_s)
             kombi.ident()
-            info(f"  ЭБУ определён: {candidate}")
+            info(f"  ECU identified: {candidate}")
             return kombi
         except EcuError as exc:
             last = f"{candidate}: {exc}"
@@ -214,16 +214,16 @@ def connect(ecu: str, timeout_s: float) -> Kombi:
             last = f"{candidate}: {exc}"
 
     fail(
-        "не удалось подключиться ни под одним именем ЭБУ.\n"
-        f"  последняя ошибка — {last}\n"
-        "  проверьте: C:\\EDIABAS\\Ecu\\KOMB87.prg существует, зажигание включено,\n"
-        "  связь с приборкой работает (проверьте через INPA/Tool32)."
+        "could not connect under any ECU name.\n"
+        f"  last error — {last}\n"
+        "  check: C:\\EDIABAS\\Ecu\\KOMB87.prg exists, ignition is on,\n"
+        "  and communication with the cluster works (verify via INPA/Tool32)."
     )
-    raise AssertionError  # недостижимо
+    raise AssertionError  # unreachable
 
 
 # --------------------------------------------------------------------------
-# Чтение диапазона
+# Range reading
 
 def read_range(
     kombi: Kombi,
@@ -264,11 +264,11 @@ def read_range(
             data[addr - start: addr - start + got] = payload
             for i in range(got):
                 covered[addr - start + i] = 1
-            note = "" if got == want else f"  (вернулось {got} из {want})"
+            note = "" if got == want else f"  (returned {got} of {want})"
             info(f"  [{n}/{total_chunks}] 0x{addr:06X} +{got}{note}")
             addr += got if got else want
         else:
-            info(f"  [{n}/{total_chunks}] 0x{addr:06X}  ОШИБКА: {last_exc}")
+            info(f"  [{n}/{total_chunks}] 0x{addr:06X}  ERROR: {last_exc}")
             errors.append({"address": f"0x{addr:06X}", "count": want,
                            "error": str(last_exc)})
             addr += want
@@ -287,33 +287,33 @@ def read_range(
 
     info("")
     summarize(bytes(data), covered, start)
-    info(f"\nзаписано: {out_path} ({total} байт)")
-    info(f"покрыто:  {sum(covered)} из {total} "
+    info(f"\nwritten:  {out_path} ({total} bytes)")
+    info(f"covered:  {sum(covered)} of {total} "
          f"({100 * sum(covered) // max(total, 1)} %)")
-    info(f"манифест: {manifest}")
+    info(f"manifest: {manifest}")
     if errors:
-        info(f"ошибок:   {len(errors)} (см. манифест)")
+        info(f"errors:   {len(errors)} (see manifest)")
     return len(errors)
 
 
 def summarize(data: bytes, covered: bytearray, start: int) -> None:
-    """Быстрая проверка: похоже ли прочитанное на настоящий код."""
-    info("--- проверка содержимого ---")
+    """Quick sanity check: does the read data look like real code?"""
+    info("--- content check ---")
     blank = sum(1 for b in data if b == 0xFF)
     zero = sum(1 for b in data if b == 0x00)
-    info(f"  байт 0xFF: {blank} ({100 * blank // max(len(data), 1)} %)")
-    info(f"  байт 0x00: {zero} ({100 * zero // max(len(data), 1)} %)")
+    info(f"  0xFF bytes: {blank} ({100 * blank // max(len(data), 1)} %)")
+    info(f"  0x00 bytes: {zero} ({100 * zero // max(len(data), 1)} %)")
 
     if blank > len(data) * 0.9:
-        info("  ВНИМАНИЕ: почти всё 0xFF — область пустая или сегмент не тот.")
+        info("  WARNING: almost all 0xFF — region is empty or wrong segment.")
         return
 
-    info("  фрагмент в начале диапазона:")
+    info("  snippet at start of range:")
     for off in range(0, min(32, len(data)), 16):
         chunk = data[off:off + 16]
         info(f"    {start + off:06X}  {chunk.hex(' ')}")
 
-    info("  хвост (здесь ожидается таблица векторов, а не 0xFF):")
+    info("  tail (vector table expected here, not 0xFF):")
     tail_from = max(0, len(data) - 32)
     for off in range(tail_from, len(data), 16):
         chunk = data[off:off + 16]
@@ -328,44 +328,44 @@ def parse_int(text: str) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Чтение памяти приборки BMW через EDIABAS (SPEICHER_LESEN)")
+        description="Read BMW instrument cluster memory via EDIABAS (SPEICHER_LESEN)")
     ap.add_argument("--ecu", default="auto",
-                    help="имя SGBD/ЭБУ; 'auto' перебирает известные (по умолчанию)")
+                    help="SGBD/ECU name; 'auto' tries known names (default)")
     ap.add_argument("--check", action="store_true",
-                    help="только проверить окружение и выйти")
+                    help="only check environment and exit")
     ap.add_argument("--ident", action="store_true",
-                    help="прочитать идентификацию ЭБУ и выйти")
+                    help="read ECU identification and exit")
     ap.add_argument("--segment", default="LAR",
                     help="LAR/ROMI/ROMX/NVRAM/RAMIS/RAMXX/FLASH/UIFM/VODM/"
-                         "FLASHX/RAMIL (по умолчанию LAR)")
+                         "FLASHX/RAMIL (default LAR)")
     ap.add_argument("--start", type=parse_int, default=0xFFC000,
-                    help="начальный адрес (по умолчанию 0xFFC000)")
+                    help="start address (default 0xFFC000)")
     ap.add_argument("--end", type=parse_int, default=0x1000000,
-                    help="конечный адрес, не включая (по умолчанию 0x1000000)")
+                    help="end address, exclusive (default 0x1000000)")
     ap.add_argument("--chunk", type=int, default=128,
-                    help="байт за вызов, максимум 180 (по умолчанию 128)")
+                    help="bytes per call, maximum 180 (default 128)")
     ap.add_argument("--out", type=Path, default=Path("kombi_dump.bin"),
-                    help="куда писать raw-дамп")
+                    help="output path for the raw dump")
     ap.add_argument("--retries", type=int, default=2,
-                    help="повторов на неудачный вызов")
+                    help="retries per failed call")
     ap.add_argument("--timeout", type=float, default=30.0,
-                    help="таймаут ожидания EDIABAS, секунды")
+                    help="EDIABAS wait timeout, seconds")
     args = ap.parse_args()
 
     if args.check:
         return check_environment()
 
     if not (1 <= args.chunk <= 180):
-        fail("--chunk должен быть 1..180 (буфер приборки E90 не принимает пакеты >180 байт)")
+        fail("--chunk must be 1..180 (E90 cluster buffer rejects packets >180 bytes)")
     if args.end <= args.start:
-        fail("--end должен быть больше --start")
+        fail("--end must be greater than --start")
 
-    info(f"сегмент:  {args.segment}")
-    info(f"диапазон: 0x{args.start:06X} .. 0x{args.end - 1:06X} "
-         f"({args.end - args.start} байт)")
+    info(f"segment:  {args.segment}")
+    info(f"range:    0x{args.start:06X} .. 0x{args.end - 1:06X} "
+         f"({args.end - args.start} bytes)")
 
     with connect(args.ecu, args.timeout) as kombi:
-        info(f"ЭБУ:      {kombi.ecu}")
+        info(f"ECU:      {kombi.ecu}")
         if args.ident:
             info("\n--- IDENT ---")
             for key, value in kombi.ident().items():

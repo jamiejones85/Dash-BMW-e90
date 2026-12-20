@@ -6,27 +6,27 @@
 
 #include "Alerts.h"
 
-// Отрисовка экрана. Намеренно использует C-API u8g2, а не Arduino-обёртку:
-// тот же самый код собирается и под AVR, и на хосте. Благодаря этому
-// симулятор (sim/) показывает настоящую картинку прошивки, а не макет,
-// который со временем разъедется с кодом.
+// Screen rendering. Intentionally uses the u8g2 C API instead of the Arduino
+// wrapper so the exact same code builds for both AVR and the host. That way
+// the simulator (sim/) renders the real firmware output rather than a mockup
+// that would drift from the code over time.
 
-// Экраны листаются кнопкой руля. Первый — обзорный, дальше по одному
-// параметру крупно.
+// Screens are cycled with a steering-wheel button. The first is an overview,
+// followed by individual parameters shown large.
 enum class ScreenId : uint8_t {
-  All = 0,   // все параметры разом
-  Coolant,   // температура ОЖ с иконкой
-  Voltage,   // напряжение бортсети
+  All = 0,   // all parameters at once
+  Coolant,   // coolant temperature with icon
+  Voltage,   // battery/system voltage
   COUNT
 };
 
-// Обучение кнопки руля показывается поверх всего остального.
+// Steering-wheel button learning is drawn as an overlay over everything else.
 enum class LearnPhase : uint8_t {
   None = 0,
-  Baseline,  // ничего не трогаем, копим фон
-  Hold,      // удерживаем нужную кнопку
-  Saved,     // привязка записана
-  Failed     // не нашли, работаем без кнопки
+  Baseline,  // touch nothing, accumulate background
+  Hold,      // hold the desired button
+  Saved,     // binding saved
+  Failed     // not found, running without a button
 };
 
 struct ScreenData {
@@ -49,8 +49,8 @@ struct ScreenData {
   uint16_t volts_mv = 0;
   bool volts_ok = false;
 
-  // Температура впуска и топливо на PT-CAN пока не найдены: места в вёрстке
-  // держим, чтобы разведка могла их просто заполнить.
+  // Intake air temp and fuel have not been found on PT-CAN yet: keep slots
+  // in the layout so future discovery can simply populate them.
   int16_t iat_c = 0;
   bool iat_ok = false;
 
@@ -62,6 +62,6 @@ struct ScreenData {
   bool tanks_ok = false;
 };
 
-// Рисует полный кадр, включая цикл по страницам. В page-режиме (AVR)
-// прокрутится восемь раз, в full-buffer (хост) — один.
+// Draws a full frame, including the page loop. In page mode (AVR)
+// it loops eight times; in full-buffer mode (host), once.
 void screen_draw(u8g2_t* u, const ScreenData& d);

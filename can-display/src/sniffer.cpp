@@ -1,31 +1,31 @@
-// Диагностический инструмент. Собрать и залить:
+// Diagnostic tool. Build and flash:
 //   pio run -e sniffer -t upload && pio device monitor
 //
-// ГЛАВНЫЙ ВОПРОС, НА КОТОРЫЙ ОН ОТВЕЧАЕТ: к какой шине вы подключились.
-// У E90 три кандидата, и на глаз они не различаются:
-//   K-CAN   100 кбит/с — кузов, приборка, баки, кнопки руля
-//   PT-CAN  500 кбит/с — мотор, EGS, температура масла АКПП
-//   D-CAN   500 кбит/с — диагностика, молчит пока не спросят
+// THE MAIN QUESTION IT ANSWERS: which bus are you connected to.
+// An E90 has three candidates, and they look identical to the eye:
+//   K-CAN   100 kbit/s — body, cluster, fuel tanks, steering wheel buttons
+//   PT-CAN  500 kbit/s — engine, EGS, ATF oil temperature
+//   D-CAN   500 kbit/s — diagnostics, silent until queried
 //
-// Фаза 1 — ПЕРЕПИСЬ, дважды по 10 секунд: на 100 и на 500 кбит/с.
-//   Слушает молча (MCP_LISTENONLY), в шину ничего не уходит. Считает кадры,
-//   собирает словарь уникальных ID и сверяет его с маркерами, у которых
-//   известна принадлежность к шине. Печатается только итоговая таблица:
-//   сырой дамп на живой PT-CAN — это полторы-две тысячи кадров в секунду,
-//   Serial на 115200 таким потоком захлебнётся.
+// Phase 1 — CENSUS, twice for 10 seconds each: at 100 and at 500 kbit/s.
+//   Listens silently (MCP_LISTENONLY) and sends nothing onto the bus. Counts
+//   frames, builds a table of unique IDs, and matches them against marker IDs
+//   with known bus ownership. Prints only the summary table: a raw dump on a
+//   live PT-CAN is 1,500–2,000 frames per second, which would swamp Serial
+//   at 115200.
 //
-//   Тишина на обеих скоростях -> D-CAN, работает только опрос запросами.
-//   Трафик -> смотрите вердикт по маркерам внизу таблицы.
+//   Silence at both bitrates -> D-CAN, request/response only.
+//   Traffic -> check the marker verdict at the bottom of the table.
 //
-// Фаза 2 — СВИП PID на 500 кбит/с. Перебирает стандартные PID режима 01
-//   (0x00..0xA0) и печатает ответы. Диапазон расширен до 0xA0: DBC-mega-merge
-//   упоминает PID 0x6C как температуру масла АКПП (не подтверждено).
+// Phase 2 — PID SWEEP at 500 kbit/s. Iterates through standard mode 01 PIDs
+//   (0x00..0xA0) and prints responses. Extended to 0xA0 because DBC-mega-merge
+//   mentions PID 0x6C as ATF oil temperature (unconfirmed).
 //
-// Для BMW-специфичных данных на PT-CAN есть адресный UDS-канал:
-//   DME  запрос 0x600 -> ответ 0x608
-//   EGS  запрос 0x604 -> ответ 0x60C   (адаптации и калибровки коробки)
-//   DSC  запрос 0x612 -> ответ 0x61A
-// Сервис 0x22 с нужным идентификатором данных шлётся туда же.
+// For BMW-specific data on PT-CAN there is an addressed UDS channel:
+//   DME  request 0x600 -> response 0x608
+//   EGS  request 0x604 -> response 0x60C   (gearbox adaptations & calibrations)
+//   DSC  request 0x612 -> response 0x61A
+// Service 0x22 with the required data identifier goes over the same channel.
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -39,8 +39,8 @@ static const uint32_t REQ_ID = 0x7DF;
 static const uint32_t CENSUS_MS = 10000;
 static const uint16_t STEP_MS = 150;
 
-// Словарь ID. 40 записей с запасом: на PT-CAN у E90 обычно
-// несколько десятков уникальных идентификаторов.
+// ID dictionary. 40 entries is plenty of headroom: an E90 PT-CAN typically
+// carries a few dozen unique identifiers.
 static const uint8_t MAX_IDS = 40;
 
 struct Seen {
@@ -53,11 +53,11 @@ struct Seen {
 static Seen tbl[MAX_IDS];
 static uint8_t n_ids = 0;
 static uint32_t total_frames = 0;
-static uint16_t overflow_ids = 0;  // сколько ID не влезло в таблицу
+static uint16_t overflow_ids = 0;  // how many IDs did not fit in the table
 
-// Маркеры шин. 'P' встречается только на PT-CAN, 'K' — только на K-CAN,
-// 'B' есть на обеих (DME вещает, шлюз ретранслирует). По набору сразу
-// понятно, куда вы подключились. Определения из DBC-mega-merge.
+// Bus markers. 'P' appears only on PT-CAN, 'K' only on K-CAN,
+// 'B' is on both (DME broadcasts, gateway relays). The matched set makes it
+// immediately clear which bus you tapped into. Definitions from DBC-mega-merge.
 struct Known {
   uint16_t id;
   char bus;
@@ -123,7 +123,7 @@ static void census(const __FlashStringHelper* label) {
   const uint32_t t0 = millis();
   while (millis() - t0 < CENSUS_MS) {
     if (digitalRead(PIN_CAN_INT) != LOW) continue;
-    // INT32U из библиотеки — это unsigned long, а не uint32_t.
+    // Library INT32U is unsigned long, not uint32_t.
     unsigned long id = 0;
     uint8_t len = 0, buf[8];
     if (can.readMsgBuf(&id, &len, buf) != CAN_OK) continue;
@@ -142,8 +142,8 @@ static void census(const __FlashStringHelper* label) {
     return;
   }
 
-  // Сортируем по убыванию частоты: периодические кадры всплывают наверх,
-  // а редкие события оседают вниз. Выбором, n не больше 40.
+  // Sort by descending frequency: periodic frames rise to the top,
+  // rare events sink to the bottom. Selection sort, n is at most 40.
   for (uint8_t i = 0; i + 1 < n_ids; ++i) {
     uint8_t mx = i;
     for (uint8_t j = i + 1; j < n_ids; ++j)
@@ -200,11 +200,10 @@ static void census(const __FlashStringHelper* label) {
 
 void setup() {
   Serial.begin(115200);
-  // Ожидания готовности порта здесь нет намеренно: у ATmega328P
-  // operator bool() класса HardwareSerial всегда возвращает true, так что
-  // строка вида while (!Serial) была бы пустой формальностью. Она нужна
-  // только платам с нативным USB (Leonardo, Micro), где действительно
-  // подвесила бы устройство при автономном запуске без компьютера.
+  // Intentionally no wait for Serial readiness: on ATmega328P,
+  // HardwareSerial::operator bool() always returns true, so while (!Serial)
+  // would be a no-op. It is only needed on native-USB boards (Leonardo, Micro),
+  // where it would actually hang standalone boot without a PC.
 
   const uint8_t clk =
 #if MCP2515_CRYSTAL_MHZ == 16
@@ -213,9 +212,9 @@ void setup() {
       MCP_8MHZ;
 #endif
 
-  // Перепись идёт на обеих скоростях: K-CAN работает на 100 кбит/с,
-  // PT-CAN и D-CAN — на 500. На неверной скорости шина выглядит немой,
-  // поэтому одной попытки мало.
+  // Run the census at both bitrates: K-CAN runs at 100 kbit/s, PT-CAN and
+  // D-CAN at 500. At the wrong bitrate the bus looks silent, so one try is
+  // not enough.
   if (can.begin(MCP_ANY, CAN_100KBPS, clk) != CAN_OK) {
     Serial.println(F("MCP2515 init FAILED: check CS wiring and crystal"));
     while (true) {}
@@ -232,12 +231,12 @@ void setup() {
   can.setMode(MCP_LISTENONLY);
   census(F("500 kbit/s (PT-CAN / D-CAN)"));
 
-  // Свип идёт на 500: диагностика живёт только там.
+  // Sweep runs at 500: diagnostics live only there.
   if (can.begin(MCP_ANY, CAN_500KBPS, clk) != CAN_OK) {
     Serial.println(F("MCP2515 re-init for sweep FAILED"));
     while (true) {}
   }
-  can.setMode(MCP_NORMAL);  // для передачи нужен нормальный режим
+  can.setMode(MCP_NORMAL);  // normal mode is required for transmitting
   Serial.println(F("== phase 2: PID sweep 0x00..0xA0 @ 500 kbit/s =="));
 }
 
@@ -249,8 +248,8 @@ void loop() {
     unsigned long id = 0;
     uint8_t len = 0, buf[8];
     if (can.readMsgBuf(&id, &len, buf) != CAN_OK) break;
-    // В фазе 2 интересны только ответы диагностики, остальное молча
-    // пропускаем, чтобы широковещание PT-CAN не забило вывод.
+    // In phase 2 only diagnostic responses matter; silently skip everything
+    // else so PT-CAN broadcast traffic does not flood the output.
     const uint32_t clean = static_cast<uint32_t>(id) & 0x1FFFFFFFul;
     if (clean < 0x7E8 || clean > 0x7EF) continue;
     Serial.print(F("   <- 0x"));
@@ -273,9 +272,9 @@ void loop() {
   can.sendMsgBuf(REQ_ID, 0, 8, req);
 
   if (pid == 0xA0) {
-    // Фаза 3: адресный запрос к DME на PT-CAN. Печатается сырой ответ —
-    // по нему проверяется раскладка, которую lib/Diag пока лишь выводит
-    // из порядка результатов в SGBD, а не знает наверняка.
+    // Phase 3: addressed request to DME on PT-CAN. Prints the raw response
+    // to verify the layout that lib/Diag currently only infers from the SGBD
+    // result order rather than knowing for sure.
     Serial.println(F("== phase 3: DME intake temp, raw response =="));
     uint8_t r[8] = {0x03, 0x30, 0x0A, 0x01, 0x55, 0x55, 0x55, 0x55};
     Serial.println(F("-> 0x600  03 30 0A 01"));
@@ -289,8 +288,8 @@ void loop() {
       Serial.print(F("   <- 0x608  "));
       for (uint8_t i = 0; i < len; ++i) { print_hex(buf[i]); Serial.print(' '); }
       Serial.println();
-      Serial.println(F("   байты 6-7 при делении на 16 должны дать разумную"));
-      Serial.println(F("   температуру впуска; если нет — раскладка иная"));
+      Serial.println(F("   bytes 6-7 divided by 16 should give a sensible"));
+      Serial.println(F("   intake temp; if not, the layout is different"));
     }
     Serial.println(F("== done, restarting =="));
     pid = 0x00;

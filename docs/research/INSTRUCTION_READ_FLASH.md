@@ -1,80 +1,83 @@
-# Пошаговая инструкция: снять дамп защищённой области приборки
+# Step-by-Step Guide: Dump the Protected Region of the Instrument Cluster
 
-Цель этого этапа — получить **16 384 байта** по адресам `0xFFC000–0xFFFFFF`:
-загрузчик, векторы CPU, монитор программирования. Это тот артефакт, без
-которого нельзя ни понять проверку подписи, ни проектировать обход. Всё
-остальное (`SPEICHER_SCHREIBEN`, патч, генератор) начинается после него.
+The goal of this stage is to obtain the **16,384 bytes** at addresses
+`0xFFC000–0xFFFFFF`: bootloader, CPU vectors, and programming monitor. This is
+the artifact without which we can neither understand the signature check nor
+design a bypass. Everything else (`SPEICHER_SCHREIBEN`, patch, generator) starts
+after it.
 
-**Риск этапа: нулевой.** Мы только читаем, ничего не пишем.
-
----
-
-## Почему сначала в машине, а не на стенде
-
-Первый тест отвечает ровно на один вопрос: **отдаёт ли приборка сегмент
-`FLASH` через штатный джоб `SPEICHER_LESEN`**. Загрузчик не привязан к VIN и
-пробегу, поэтому для ответа годится приборка, **которая уже стоит в машине**.
-Донор и стенд на этом шаге не нужны — их подключим, только если понадобится.
+**Stage risk: zero.** We only read; we write nothing.
 
 ---
 
-## Что понадобится
+## Why Start in the Car Instead of on the Bench
 
-* Windows-ПК с установленными BMW Standard Tools;
-* кабель K+DCAN;
-* автомобиль с включённым зажиганием;
-* 20–30 минут.
-
----
-
-## Шаг 0. Убедиться, что канал связи уже работает
-
-Это самый важный шаг: если не работает INPA, не заработает и скрипт, и
-искать причину надо здесь, а не в Python.
-
-1. Подключить K+DCAN к разъёму OBD-II, включить **зажигание** (двигатель не
-   заводить).
-2. Запустить **INPA** → выбрать свой кузов → **Kombi** → прочитать что-нибудь
-   простое (статус клемм, пробег, версию).
-
-**Критерий готовности:** INPA показывает данные приборки.
-
-Если не показывает:
-
-* драйвер FTDI установлен, и в свойствах COM-порта выставлен
-  **Latency Timer = 1 ms** — без этого будут таймауты;
-* номер COM-порта в `C:\EDIABAS\BIN\OBD.INI` (секция `[OBD]`, ключ `Port`)
-  совпадает с фактическим;
-* зажигание включено;
-* кабель переведён в режим **D-CAN** (для E9x после ~03/2007).
-
-> **Где что лежит.** `EDIABAS.INI` задаёт интерфейс и каталог ЭБУ — в этой
-> сборке секция называется `[Configuration]` (`Interface=STD:OBD`,
-> `EcuPath=C:\EDIABAS\ECU`). **COM-порта в `EDIABAS.INI` нет**: при
-> `Interface=STD:OBD` порт берётся из `OBD.INI`, секция `[OBD]`. Оба файла
-> лежат в `C:\EDIABAS\BIN`. Правьте только `OBD.INI`, и только если порт не
-> совпадает: всё остальное уже верно, если INPA/WinKFP/NCS Expert работали с
-> этой машиной, — не сломайте конфигурацию.
+The first test answers exactly one question: **does the cluster return the
+`FLASH` segment via the standard job `SPEICHER_LESEN`?** The bootloader is not
+tied to VIN or mileage, so the cluster **already installed in the car** is
+sufficient to answer this. A donor unit and bench setup are not needed for this
+step — we will only hook them up if necessary.
 
 ---
 
-## Шаг 1. Поставить 32-битный Python
+## What You Will Need
 
-Нужен именно **32-битный**: библиотека `pydiabas` загружает `api32.dll`,
-которая 32-битная.
+* a Windows PC with BMW Standard Tools installed;
+* a K+DCAN cable;
+* a vehicle with ignition turned on;
+* 20–30 minutes.
 
-1. Скачать на python.org Windows installer **Windows installer (32-bit)**.
-2. Проверить:
+---
+
+## Step 0. Verify That the Communication Channel Already Works
+
+This is the most important step: if INPA does not work, the script will not
+work either, and you need to troubleshoot here rather than in Python.
+
+1. Connect the K+DCAN cable to the OBD-II port and turn **ignition on** (do not
+   start the engine).
+2. Launch **INPA** → select your chassis → **Kombi** → read something simple
+   (terminal status, mileage, version).
+
+**Readiness criterion:** INPA displays data from the instrument cluster.
+
+If it does not:
+
+* ensure the FTDI driver is installed and the COM port properties have
+  **Latency Timer = 1 ms** set — without this, timeouts will occur;
+* check that the COM port number in `C:\EDIABAS\BIN\OBD.INI` (`[OBD]` section,
+  `Port` key) matches the actual port;
+* make sure ignition is on;
+* make sure the cable is switched to **D-CAN** mode (for E9x after ~03/2007).
+
+> **Where things live.** `EDIABAS.INI` defines the interface and ECU directory —
+> in this installation the section is `[Configuration]` (`Interface=STD:OBD`,
+> `EcuPath=C:\EDIABAS\ECU`). **There is no COM port in `EDIABAS.INI`**: when
+> `Interface=STD:OBD`, the port is read from `OBD.INI`, section `[OBD]`. Both
+> files live in `C:\EDIABAS\BIN`. Edit only `OBD.INI`, and only if the port does
+> not match: everything else is already right if INPA/WinKFP/NCS Expert worked
+> with this car — do not break the configuration.
+
+---
+
+## Step 1. Install 32-bit Python
+
+You specifically need **32-bit**: the `pydiabas` library loads `api32.dll`,
+which is 32-bit.
+
+1. Download the **Windows installer (32-bit)** from python.org.
+2. Verify:
 
 ```
 py -3-32 -V
 ```
 
-Должно вывести версию. Если команда не найдена — 32-битный Python не встал.
+It should print a version number. If the command is not found, 32-bit Python was
+not installed.
 
 ---
 
-## Шаг 2. Поставить pydiabas
+## Step 2. Install pydiabas
 
 ```
 py -3-32 -m pip install pydiabas
@@ -82,143 +85,148 @@ py -3-32 -m pip install pydiabas
 
 ---
 
-## Шаг 3. Разложить скрипт и проверить окружение
+## Step 3. Set Up the Script and Check the Environment
 
-Скопировать `kombi_read_flash.py` на Windows, например в `C:\kombi\`.
+Copy `kombi_read_flash.py` to Windows, for example into `C:\kombi\`.
 
 ```
 cd C:\kombi
 py -3-32 kombi_read_flash.py --check
 ```
 
-Ожидаемый результат — все пункты без восклицательных знаков. Если написано
-`api32.dll не найден в PATH`:
+Expected result — all checks pass with no exclamation marks. If it says
+`api32.dll not found in PATH`:
 
-* добавить `C:\EDIABAS\BIN` в переменную `PATH`;
-* **закрыть и открыть заново** окно cmd (иначе PATH не перечитается).
+* add `C:\EDIABAS\BIN` to the `PATH` environment variable;
+* **close and reopen** the cmd window (otherwise `PATH` will not be reloaded).
 
-> **Тонкость Python 3.8+.** `ctypes.WinDLL("api32.dll")` по имени падает —
-> «не найден модуль или одна из его зависимостей» — даже когда каталог есть в
-> `PATH`: зависимости библиотеки ищутся не по `PATH`, а по списку каталогов
-> загрузки. `pydiabas` этого не задевает, он подставляет полный путь из
-> `ctypes.util.find_library`; в своём коде на `ctypes` делайте так же или
-> вызывайте `os.add_dll_directory(r"C:\EDIABAS\BIN")`.
+> **Python 3.8+ quirk.** `ctypes.WinDLL("api32.dll")` by bare name fails with
+> "the specified module or one of its dependencies could not be found" even when
+> the directory is in `PATH`: DLL dependencies are searched using the loader
+> search directory list rather than `PATH`. This does not affect `pydiabas`,
+> which passes the full path from `ctypes.util.find_library`; in your own
+> `ctypes` code, do the same or call `os.add_dll_directory(r"C:\EDIABAS\BIN")`.
 
-### Полная проверка цепочки
+### Full Chain Verification
 
-`--check` смотрит только Python и `pydiabas`. Всё остальное — установку
-EDIABAS, порт, драйвер кабеля и SGBD приборки — проверяет `check_bmw_env.py`.
+`--check` checks only Python and `pydiabas`. Everything else — the EDIABAS
+installation, port, cable driver, and cluster SGBD — is checked by
+`check_bmw_env.py`.
 
-Если вы работаете из каталога `C:\kombi`:
+If you are working from `C:\kombi`:
 ```
 cd C:\kombi
 py -3-32 check_bmw_env.py
 ```
 
-Если запускаете прямо из корня репозитория (`Dash-BMW-e90`):
+If you are running directly from the repository root (`Dash-BMW-e90`):
 ```
 py -3-32 tools/flasher/check_bmw_env.py
 ```
 
-Он читает `EDIABAS.INI` и `OBD.INI`, сверяет порт из конфигурации с реально
-существующими COM-портами, находит в реестре кабель (FTDI/CH340/CP210x) вместе
-с `LatencyTimer`, проверяет `KOMB87.prg` в `EcuPath` и сверяет его хеш с
-`firmware-manifest.json`. Приборку скрипт **не опрашивает** — машина и кабель
-для проверки не нужны.
+It reads `EDIABAS.INI` and `OBD.INI`, compares the configured port against the
+COM ports that actually exist, locates the cable in the registry
+(FTDI/CH340/CP210x) along with its `LatencyTimer`, verifies `KOMB87.prg` in
+`EcuPath`, and compares its hash against `firmware-manifest.json`. The script
+**does not query the cluster** — neither the car nor the cable is required for
+this check.
 
-Код возврата: `0` — всё на месте; `1` — предупреждения (чаще всего «нет ни
-одного COM-порта», то есть кабель не подключён); `2` — критично, работать не
-получится.
+Exit codes: `0` — everything is in place; `1` — warnings (most commonly "no COM
+ports found," meaning the cable is unplugged); `2` — critical, it will not work.
 
-Полезные флаги:
+Useful flags:
 
 ```
---ediabas "D:\EDIABAS"                     другой каталог установки
---firmware-scan "G:\SP-DATEN 67.1"         где искать файлы манифеста
+--ediabas "D:\EDIABAS"                     alternate installation directory
+--firmware-scan "G:\SP-DATEN 67.1"         where to search for manifest files
 ```
 
-`--firmware-scan` ищет проприетарные файлы **по хешу, а не по имени**: в
-установке SP-Daten они лежат по своим путям (`E89\data\HKOML2\9316169A.0pa`,
-`E53\ecu\KOMB87.prg`) и с другими именами, чем в манифесте. Он же различает
-«файла нет» и «файл другой версии» — это важно, потому что `.DAT`/`.HIS`/`.HWH`
-разных выпусков SP-Daten совпадают по размеру, но не по содержимому.
+`--firmware-scan` searches for proprietary files **by hash rather than by
+name**: in an SP-Daten installation they live under different paths
+(`E89\data\HKOML2\9316169A.0pa`, `E53\ecu\KOMB87.prg`) and with different names
+than in the manifest. It also distinguishes "file missing" from "different file
+version" — this matters because `.DAT`/`.HIS`/`.HWH` from different SP-Daten
+releases have the same size but different contents.
 
 ---
 
-## Шаг 4. Проверить связь с приборкой
+## Step 4. Verify Communication with the Cluster
 
-Ничего не пишет, только читает идентификацию.
+Writes nothing; only reads identification data.
 
 ```
 py -3-32 kombi_read_flash.py --ident
 ```
 
-Ожидаемый результат: строка `ЭБУ определён: KOMB87` и следом поля
-`ID_BMW_NR`, `ID_HW_NR`, `ID_SW_NR_FSV` и прочие.
+Expected result: the line `ECU identified: KOMB87` followed by fields
+`ID_BMW_NR`, `ID_HW_NR`, `ID_SW_NR_FSV`, and others.
 
-Скрипт сам перебирает имена ЭБУ (`KOMB87`, `KOMBI` и их варианты с `.PRG`),
-поэтому угадывать не нужно.
+The script automatically tries ECU names (`KOMB87`, `KOMBI`, and their `.PRG`
+variants), so you do not need to guess.
 
-Если ошибка — **скопировать текст целиком**, он информативный: EDIABAS
-возвращает и код, и расшифровку.
+If an error occurs — **copy the entire text**, it is informative: EDIABAS
+returns both the code and the description.
 
 ---
 
-## Шаг 5. Снять дамп
+## Step 5. Dump the Region
 
 ```
 py -3-32 kombi_read_flash.py --segment LAR --start 0xFFC000 --end 0x1000000 --out boot.bin
 ```
 
-> **Важно:** на E90 использовать именно `--segment LAR` (по умолчанию). Сегмент
-> `FLASH` отклоняется приборкой с `NRC 0x12 (InvalidFormat)`.
-> Безопасный размер чанка — 128 байт (установлен по умолчанию, при 254 буфер K-CAN переполняется).
+> **Important:** on E90, specifically use `--segment LAR` (the default). The
+> `FLASH` segment is rejected by the cluster with `NRC 0x12 (InvalidFormat)`.
+> The safe chunk size is 128 bytes (set by default; at 254 the K-CAN buffer
+> overflows).
 
-Это 128 вызовов, займёт около 1-2 минут. Прогресс печатается по каждому блоку.
-На каждый неудачный вызов скрипт делает до двух повторов.
+This is 128 calls and takes about 1–2 minutes. Progress is printed for each
+block. On each failed call the script performs up to two retries.
 
-В конце скрипт сам печатает проверку содержимого:
+At the end the script automatically prints a content check:
 
-* долю байт `0xFF` и `0x00`;
-* первые 32 байта диапазона;
-* хвост диапазона (ближе к `0xFFFFF0`).
+* percentage of `0xFF` and `0x00` bytes;
+* the first 32 bytes of the range;
+* the tail of the range (near `0xFFFFF0`).
 
-**Как понять, что получилось:** хвост **не должен** быть сплошным `0xFF` —
-именно там на F2MC-16LX лежит таблица векторов. Если весь диапазон `0xFF` —
-значит микроконтроллер аппаратно защищает чтение Flash через OBD в режиме
-приложения (что и подтверждено на реальном блоке E90, закрыв H1).
+**How to tell if it succeeded:** the tail **must not** be solid `0xFF` — that is
+where the vector table lives on F2MC-16LX. If the entire range is `0xFF`, it
+means the microcontroller hardware-protects Flash reads over OBD in application
+mode (which was indeed confirmed on a real E90 unit, closing H1).
 
-Создаются два файла:
+Two files are created:
 
-* `boot.bin` — 16 384 байта;
-* `boot.manifest.json` — какие адреса реально прочитались и где были ошибки.
-
----
-
-## Шаг 6. Прислать результат
-
-`boot.bin` и `boot.manifest.json`. По манифесту сразу видно, полный ли дамп
-или с дырами, — это влияет на разбор.
+* `boot.bin` — 16,384 bytes;
+* `boot.manifest.json` — which addresses were actually read and where errors
+  occurred.
 
 ---
 
-## Если `FLASH` не отдаётся
+## Step 6. Send the Result
 
-Сначала убедиться, что сам джоб работает вообще — прочитать другой сегмент:
+`boot.bin` and `boot.manifest.json`. The manifest immediately shows whether the
+dump is complete or has gaps — this affects analysis.
+
+---
+
+## If `FLASH` Is Not Returned
+
+First make sure the job itself works at all by reading a different segment:
 
 ```
 py -3-32 kombi_read_flash.py --segment NVRAM --start 0x000000 --end 0x000100 --out nvram_probe.bin
 ```
 
-Трактовка:
+Interpretation:
 
-| Что получилось | Что это значит |
+| Result | What it means |
 |---|---|
-| `NVRAM` читается, `FLASH` нет | сегмент `FLASH` закрыт для чтения приложением → нужен стенд или программатор |
-| ничего не читается | проблема в связи, а не в сегменте — вернуться к шагу 0 |
-| `FLASH` читается, но всё `0xFF` | попробовать `--segment FLASHX`, затем `LAR` и `ROMX` |
+| `NVRAM` reads, `FLASH` does not | the `FLASH` segment is locked from reading by the application → bench setup or programmer required |
+| nothing reads | communication problem, not a segment problem — go back to Step 0 |
+| `FLASH` reads, but all `0xFF` | try `--segment FLASHX`, then `LAR` and `ROMX` |
 
-Перебор сегментов — просто повтор команды с другим `--segment`:
+Trying other segments is simply repeating the command with a different
+`--segment`:
 
 ```
 py -3-32 kombi_read_flash.py --segment FLASHX --start 0xFFC000 --end 0x1000000 --out boot_flashx.bin
@@ -226,53 +234,57 @@ py -3-32 kombi_read_flash.py --segment FLASHX --start 0xFFC000 --end 0x1000000 -
 
 ---
 
-## Стенд (только если в машине не выйдет)
+## Bench Setup (Only If In-Car Fails)
 
-Приборка на E9x сидит на **K-CAN**, а не на D-CAN. Поэтому на столе:
+On E9x the instrument cluster sits on **K-CAN**, not D-CAN. Therefore, on the
+bench:
 
-* питание: `Kl.30` (+12 В), `Kl.31` (масса), `Kl.15` (зажигание — без него
-  щиток может не проснуться);
-* шина: **K-CAN H/L, 100 кбит/с** — выводы берутся с разъёма приборки, а не с
-  OBD (там D-CAN, и он соединён с приборкой через шлюз, а не напрямую);
-* терминация **120 Ом** по концам шины — без неё «шина молчит»;
-* кабель K+DCAN нужно перевести в режим 100 кбит/с — это уже не «из коробки».
+* power: `Kl.30` (+12 V), `Kl.31` (ground), `Kl.15` (ignition — without it the
+  cluster may not wake up);
+* bus: **K-CAN H/L, 100 kbps** — pins are taken from the cluster connector, not
+  from OBD (OBD carries D-CAN, which connects to the cluster through a gateway
+  rather than directly);
+* **120 Ω** termination at the ends of the bus — without it "the bus stays
+  silent";
+* the K+DCAN cable must be switched into 100 kbps mode — this is not
+  "out-of-the-box" behavior.
 
-Схема электропроводки есть в Rheingold/ISTA, который у вас на диске.
-
----
-
-## Чего НЕ делать на этом этапе
-
-* **Не запускать** `SPEICHER_SCHREIBEN`, `FLASH_LOESCHEN`,
-  `FLASH_SCHREIBEN*`, `AUTHENTISIERUNG_START`. Запись — отдельный этап и
-  отдельный риск.
-* Не прерывать питание во время чтения.
-* Не читать `0xFFC000` через `--segment NVRAM` — это другой сегмент, получите
-  мусор или ошибку.
+The wiring diagram is in Rheingold/ISTA on your disk.
 
 ---
 
-## Что будет дальше
+## What NOT to Do at This Stage
 
-1. Я разберу `boot.bin` инструментами проекта (`f2mc_cfg.py`, `f2mc_disasm.py`)
-   и найду диспетчер рутин `$31` — он должен обслуживать ID `$02`
-   (ClearMemory), `$07` (RequestForAuthentication), `$08`
-   (ReleaseAuthentication), `$09` (CheckSignature), `$0A` (статус).
-2. Оттуда — код проверки подписи и **таблица проверяемых диапазонов**.
-   Это центральный вопрос: если таблица не покрыта подписью, открывается
-   тот же путь, которым работают `xHP` и `MHD`.
-3. Параллельно, без железа: сопоставление 40 указателей `0xFFBF50–0xFFBFEF`
-   с этими рутинами.
+* **Do not run** `SPEICHER_SCHREIBEN`, `FLASH_LOESCHEN`, `FLASH_SCHREIBEN*`,
+  or `AUTHENTISIERUNG_START`. Writing is a separate stage with separate risk.
+* Do not interrupt power during reading.
+* Do not read `0xFFC000` using `--segment NVRAM` — that is a different segment;
+  you will get garbage or an error.
 
 ---
 
-## Замечание про C09 (важно для 8 передач)
+## What Comes Next
 
-То, что C09 подходит не всем приборкам, не делает его бесполезным — наоборот.
-**C09 содержит готовую реализацию 8 передач** (`D1..D8`, `S1..S8`, `M1..M8`,
-знакогенератор плюс CAN-декодер), и она у нас **уже есть** в образах HKOML2
-(`9280355A`, `9283869A`, `9316169A`). То есть C09 нужен нам не как то, что
-надо залить, а как **референсная реализация**, из которой можно перенести
-поддержку 8HP в кастомную сборку под конкретную плату. Это ровно работа для
-будущего «генератора» и ещё один аргумент снять дамп загрузчика: без него
-непонятно, чем именно проверяется то, что мы будем патчить.
+1. I will analyze `boot.bin` with the project tools (`f2mc_cfg.py`,
+   `f2mc_disasm.py`) and locate the `$31` routine dispatcher — it should handle
+   ID `$02` (ClearMemory), `$07` (RequestForAuthentication), `$08`
+   (ReleaseAuthentication), `$09` (CheckSignature), and `$0A` (status).
+2. From there — the signature verification code and the **table of verified
+   ranges**. This is the central question: if the table is not covered by the
+   signature, the same path used by `xHP` and `MHD` opens up.
+3. In parallel, without hardware: mapping the 40 pointers at
+   `0xFFBF50–0xFFBFEF` to those routines.
+
+---
+
+## Note on C09 (Important for 8 Gears)
+
+The fact that C09 does not fit every cluster does not make it useless — on the
+contrary. **C09 contains a ready-made 8-gear implementation** (`D1..D8`,
+`S1..S8`, `M1..M8`, character generator plus CAN decoder), and we **already
+have it** in the HKOML2 images (`9280355A`, `9283869A`, `9316169A`). That means
+we need C09 not as something to flash directly, but as a **reference
+implementation** from which 8HP support can be ported into a custom build for a
+specific board. That is exactly the job for the future "generator" and yet
+another reason to dump the bootloader: without it, we cannot tell what exactly
+is verified on the bytes we plan to patch.

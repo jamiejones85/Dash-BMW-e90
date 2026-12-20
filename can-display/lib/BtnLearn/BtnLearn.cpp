@@ -18,7 +18,7 @@ void BtnLearn::observe_baseline(uint16_t id, const uint8_t* d, uint8_t len) {
 
   int8_t i = index_of(id);
   if (i < 0) {
-    if (n_ >= MAX_IDS) return;  // таблица полна, новый ID игнорируем
+    if (n_ >= MAX_IDS) return;  // table full, ignore new ID
     i = static_cast<int8_t>(n_);
     tbl_[n_].id = id;
     for (uint8_t k = 0; k < TRACK_BYTES; ++k) tbl_[n_].ever[k] = 0;
@@ -34,23 +34,23 @@ bool BtnLearn::observe_hunt(uint16_t id, const uint8_t* d, uint8_t len) {
 
   const int8_t i = index_of(id);
 
-  // Кадры, которых не было в фоне, игнорируем. Соблазнительно считать их
-  // «появившимися вместе с нажатием», но это опасно: если таблица фона
-  // переполнилась или кадр потерялся при приёме, у него окажется пустой
-  // фон — и первый же установленный бит станет ложной привязкой. Лучше
-  // не выучить кнопку, чем выучить мусор.
+  // Ignore frames that were not seen in the baseline. It is tempting to treat
+  // them as "appeared together with the press", but that is dangerous: if the
+  // baseline table overflowed or a frame was dropped during capture, it would
+  // have an empty baseline — and the very first set bit would become a false
+  // binding. Better not to learn a button than to learn garbage.
   if (i < 0) return false;
 
   const uint8_t n = (len < TRACK_BYTES) ? len : TRACK_BYTES;
 
   for (uint8_t k = 0; k < n; ++k) {
-    // Биты, которые сейчас единица, а в фоне не были ей ни разу.
+    // Bits that are currently 1 and were never 1 in the baseline.
     const uint8_t base = tbl_[i].ever[k];
     const uint8_t fresh = d[k] & ~base;
     if (fresh == 0) continue;
 
-    // Берём младший из новых битов — если их несколько, любой годится,
-    // лишь бы дальше он подтверждался стабильно.
+    // Pick the lowest new bit — if there are several, any one works as long
+    // as it keeps confirming consistently.
     uint8_t bit = fresh & (uint8_t)(-(int8_t)fresh);
 
     if (cand_.valid && cand_.id == id && cand_.byte_idx == k &&

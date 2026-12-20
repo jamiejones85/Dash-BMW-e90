@@ -2,49 +2,49 @@
 
 #include <stdint.h>
 
-// Диагностический опрос блоков по PT-CAN.
+// Diagnostic polling of ECUs over PT-CAN.
 //
-// Часть параметров в широковещании отсутствует, но блоки отдают их по
-// запросу. Телеграммы взяты не из реверса, а из SGBD в SP-Daten — см.
-// docs/diag-jobs.md, там же способ их извлечения.
+// Some parameters are missing from broadcast traffic, but ECUs return them on
+// request. Telegrams are taken not from reverse-engineering, but from SGBD
+// files in SP-Daten — see docs/diag-jobs.md for how they were extracted.
 //
-// ВНИМАНИЕ: включение опроса означает, что устройство начинает ПЕРЕДАВАТЬ
-// в моторную шину. До этого прошивка работала в MCP_LISTENONLY и физически
-// не могла отправить ни кадра.
+// WARNING: enabling polling means the device starts TRANSMITTING on the
+// powertrain bus. Prior to this, the firmware ran in MCP_LISTENONLY and
+// could not physically send a single frame.
 
 namespace diag {
 
-// Физическая адресация на PT-CAN. Источник — комментарии к сообщениям
-// PTCAN_RESP_* в DBC-mega-merge, ссылающиеся на трассировку BMW ISTA.
+// Physical addressing on PT-CAN. Source: comments on PTCAN_RESP_* messages
+// in DBC-mega-merge, referencing a BMW ISTA trace.
 static const uint32_t DME_REQ = 0x600;
 static const uint32_t DME_RESP = 0x608;
 
-// STATUS_AN_LUFTTEMPERATUR у MEV17N46: температура воздуха на впуске.
-// Сервис 0x30, двухбайтовый идентификатор.
+// STATUS_AN_LUFTTEMPERATUR on MEV17N46: intake air temperature.
+// Service 0x30, two-byte identifier.
 static const uint8_t INTAKE_PAYLOAD[] = {0x30, 0x0A, 0x01};
 static const uint8_t INTAKE_PAYLOAD_LEN = 3;
 
-// Положительный ответ на сервис 0x30.
+// Positive response to service 0x30.
 static const uint8_t POSITIVE_30 = 0x70;
 
 }  // namespace diag
 
 struct DiagData {
-  int16_t iat_c = 0;       // температура впуска, целые градусы
+  int16_t iat_c = 0;       // intake air temperature, whole degrees
   uint32_t iat_ms = 0;
 };
 
 class Diag {
  public:
-  // Опрос раз в секунду, поэтому окно шире, чем у вещания.
+  // Polled once per second, so the staleness window is wider than broadcast.
   static const uint32_t STALE_MS = 4000;
 
   void reset();
 
-  // Собирает однокадровый запрос ISO-TP. out — ровно 8 байт.
+  // Builds a single-frame ISO-TP request. out must be exactly 8 bytes.
   static void build_request(const uint8_t* payload, uint8_t n, uint8_t* out);
 
-  // Разбирает ответ. true, если кадр наш и значение обновилось.
+  // Parses a response. true if the frame is ours and a value was updated.
   bool apply(uint32_t id, const uint8_t* d, uint8_t len, uint32_t now_ms);
 
   const DiagData& data() const { return d_; }

@@ -2,26 +2,27 @@
 
 #include <stdint.h>
 
-// Поиск кнопки руля в потоке кадров, без знания её идентификатора заранее.
+// Finds a steering-wheel button in the frame stream without knowing its ID in advance.
 //
-// Зачем так. Кадр кнопок MFL у нас подтверждён только для K-CAN (0x1D6 в
-// захватах DBC-mega-merge). Есть ли он на PT-CAN и в том же ли виде — мы не
-// знаем: PT-CAN-логов нет вообще. Вместо того чтобы гадать, устройство
-// выясняет это само на конкретной машине.
+// Why this approach: the MFL button frame is only confirmed for K-CAN (0x1D6 in
+// DBC-mega-merge captures). Whether it appears on PT-CAN and in the same format
+// is unknown — we have no PT-CAN logs at all. Instead of guessing, the device
+// discovers it automatically on the specific car.
 //
-// Алгоритм в два прохода:
+// Two-pass algorithm:
 //
-//   1. БАЗА. Водитель ничего не трогает. Для каждого ID копим маску битов,
-//      которые хоть раз были единицей. Это «фон» — всё, что шевелится само.
+//   1. BASELINE. The driver does not touch anything. For each ID we accumulate
+//      a mask of bits that were ever set to 1. This is the "background" —
+//      everything that changes on its own.
 //
-//   2. ПОИСК. Водитель удерживает нужную кнопку. Ищем бит, который сейчас
-//      единица, а в фоне единицей не был ни разу. Чтобы не поймать случайный
-//      кадр, требуем повторения CONFIRM_HITS раз.
+//   2. HUNT. The driver holds down the desired button. We look for a bit that
+//      is currently 1 and was never 1 in the baseline. To avoid catching a
+//      random frame, we require CONFIRM_HITS consecutive matches.
 //
-// Кадры, не попавшие в фон, на втором проходе игнорируются — см. комментарий
-// в observe_hunt(). Это защита от ложной привязки при переполнении таблицы.
+// Frames not seen during baseline are ignored in the second pass — see the
+// comment in observe_hunt(). This guards against false binding on table overflow.
 //
-// Чистая логика без Arduino — проверяется тестами на хосте.
+// Pure logic without Arduino — verified by unit tests on the host.
 
 struct BtnBinding {
   uint16_t id = 0;
@@ -32,32 +33,32 @@ struct BtnBinding {
 
 class BtnLearn {
  public:
-  // 28 идентификаторов хватает: на PT-CAN у E90 их несколько десятков, а
-  // кнопки почти наверняка среди часто повторяющихся.
+  // 28 IDs is enough: E90 PT-CAN carries a few dozen, and button frames
+  // are almost certainly among the frequently repeating ones.
   static const uint8_t MAX_IDS = 28;
 
-  // Следим только за первыми четырьмя байтами: кадр кнопок короткий
-  // (у 0x1D6 всего два байта), а память на Nano дорогая.
+  // Track only the first four bytes: button frames are short
+  // (0x1D6 is only two bytes), and RAM on the Nano is precious.
   static const uint8_t TRACK_BYTES = 4;
 
-  // Сколько раз подряд нужно увидеть кандидата, чтобы ему поверить.
+  // How many consecutive times a candidate must be seen to be trusted.
   static const uint8_t CONFIRM_HITS = 5;
 
   void reset();
 
-  // Фаза 1: копим фон.
+  // Phase 1: accumulate background activity.
   void observe_baseline(uint16_t id, const uint8_t* d, uint8_t len);
 
-  // Сколько ID успели увидеть — для диагностики и для проверки, что шина
-  // вообще говорит.
+  // How many IDs have been seen so far — for diagnostics and verifying
+  // that the bus is actually talking.
   uint8_t seen_ids() const { return n_; }
 
-  // Фаза 2: ищем новый бит. true — привязка найдена и лежит в result().
+  // Phase 2: look for a new bit. true — binding found and stored in result().
   bool observe_hunt(uint16_t id, const uint8_t* d, uint8_t len);
 
   const BtnBinding& result() const { return found_; }
 
-  // Нажата ли кнопка в этом кадре по уже найденной привязке.
+  // Whether the button is pressed in this frame according to the found binding.
   static bool pressed(const BtnBinding& b, uint16_t id, const uint8_t* d,
                       uint8_t len);
 

@@ -14,7 +14,7 @@ BtnEvent Button::update(bool level, uint32_t now_ms) {
       press_ms_ = now_ms;
       long_fired_ = false;
     } else if (!long_fired_) {
-      // Отпустили до порога длинного нажатия — это клик.
+      // Released before the long-press threshold — count as a click.
       ev = BtnEvent::Click;
     }
   }

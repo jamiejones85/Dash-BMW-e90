@@ -16,8 +16,8 @@
 #include "Screen.h"
 #include "pins.h"
 
-// Page-режим U8g2: буфер 128 байт вместо 1024. Полнокадровый на Nano
-// вместе с остальным не помещается.
+// U8g2 page mode: 128-byte buffer instead of 1024. The full-frame buffer
+// does not fit on the Nano together with everything else.
 static U8G2_SSD1306_128X64_NONAME_1_HW_I2C oled(U8G2_R0, U8X8_PIN_NONE);
 
 static MCP_CAN can(PIN_CAN_CS);
@@ -26,19 +26,19 @@ static CRGB leds[NUM_LEDS];
 static PtCan pt;
 static Diag dg;
 
-// Опрос впуска раз в секунду: чаще незачем, а шину лишний раз не трогаем.
+// Poll intake temp once per second: no need to do it faster, and we avoid unnecessary bus traffic.
 static const uint16_t DIAG_PERIOD_MS = 1000;
 static uint32_t diag_last_ms = 0;
 
 static const uint16_t BLINK_MS = 400;
 
-// --- кнопка руля ---
+// --- steering wheel button ---
 
-// Идентификатор кадра кнопок заранее неизвестен: на PT-CAN он у нас не
-// подтверждён. Устройство находит его само при первом включении и хранит
-// привязку в EEPROM. Подробности алгоритма — в lib/BtnLearn.
+// The button frame ID is not known in advance: we have not confirmed it on
+// PT-CAN. The device discovers it automatically on first power-up and stores
+// the binding in EEPROM. Algorithm details are in lib/BtnLearn.
 static const uint16_t EE_ADDR = 0;
-static const uint8_t EE_MAGIC = 0xB7;   // менять при смене формата записи
+static const uint8_t EE_MAGIC = 0xB7;   // change when record format changes
 
 static const uint16_t LEARN_BASELINE_MS = 15000;
 static const uint16_t LEARN_HOLD_MS = 30000;
@@ -61,7 +61,7 @@ static void ee_load() {
   b.id = static_cast<uint16_t>(lo) | (static_cast<uint16_t>(hi) << 8);
   b.byte_idx = EEPROM.read(EE_ADDR + 3);
   b.mask = EEPROM.read(EE_ADDR + 4);
-  // Пустая маска смысла не имеет — считаем запись битой.
+  // An empty mask makes no sense — treat the record as corrupted.
   if (b.mask == 0) return;
   b.valid = true;
   binding = b;
@@ -72,20 +72,20 @@ static void ee_save(const BtnBinding& b) {
   EEPROM.update(EE_ADDR + 2, static_cast<uint8_t>(b.id >> 8));
   EEPROM.update(EE_ADDR + 3, b.byte_idx);
   EEPROM.update(EE_ADDR + 4, b.mask);
-  EEPROM.update(EE_ADDR, EE_MAGIC);   // магия пишется последней
+  EEPROM.update(EE_ADDR, EE_MAGIC);   // write magic last
 }
 
 static bool can_ok = false;
 static Alert cur_alert = Alert::None;
 
-// Кадры, которые нам нужны. У MCP2515 шесть аппаратных фильтров; заняты
-// три, остальные пока дублируют последний. Три свободных — это запас под
-// то, что найдёт разведка (температура впуска, топливо).
+// Frames we care about. The MCP2515 has six hardware filters; three are
+// used, and the rest duplicate the last one for now. The free slots are
+// headroom for what sniffing discovers (intake temp, fuel).
 static const uint32_t kWanted[] = {
-    ptcan::ID_EGS_TORQUE,  // 0x0B5 температура масла АКПП
-    ptcan::ID_ENGINE_DATA, // 0x1D0 ОЖ и масло двигателя
-    ptcan::ID_BATTERY,     // 0x3B4 напряжение
-    diag::DME_RESP,        // 0x608 ответ DME на наш запрос впуска
+    ptcan::ID_EGS_TORQUE,  // 0x0B5 ATF oil temperature
+    ptcan::ID_ENGINE_DATA, // 0x1D0 coolant and engine oil
+    ptcan::ID_BATTERY,     // 0x3B4 voltage
+    diag::DME_RESP,        // 0x608 DME response to our intake temp request
 };
 static const uint8_t N_WANTED = sizeof(kWanted) / sizeof(kWanted[0]);
 
@@ -97,26 +97,26 @@ static void setup_can() {
       MCP_8MHZ;
 #endif
 
-  // PT-CAN — 500 кбит/с.
+  // PT-CAN is 500 kbit/s.
   can_ok = (can.begin(MCP_ANY, CAN_500KBPS, clk) == CAN_OK);
   if (!can_ok) return;
 
-  // Без фильтров тут никак: PT-CAN даёт порядка полутора тысяч кадров в
-  // секунду, у MCP2515 всего два приёмных буфера, и Nano разгребает их по
-  // SPI. Переполнение было бы молчаливым — кадры просто терялись бы.
-  // Маска 0x7FF означает точное совпадение всех 11 бит.
+  // Filters are mandatory here: PT-CAN produces roughly 1,500 frames per
+  // second, the MCP2515 has only two receive buffers, and the Nano drains
+  // them over SPI. Overflow would be silent — frames would simply be lost.
+  // Mask 0x7FF means an exact match on all 11 bits.
   can.init_Mask(0, 0, 0x07FF);
   can.init_Mask(1, 0, 0x07FF);
 
-  // Во время обучения фильтры должны быть открыты: мы ещё не знаем, в каком
-  // кадре живёт кнопка. Нулевая маска означает «пропускать всё».
+  // During learning the filters must stay open: we do not yet know which
+  // frame carries the button. A zero mask means "accept everything".
   if (learn_phase != LearnPhase::None) {
     can.init_Mask(0, 0, 0x0000);
     can.init_Mask(1, 0, 0x0000);
   } else {
-    // Буфер RXB0 обслуживают фильтры 0..1, RXB1 — фильтры 2..5.
-    // Незанятый фильтр пропускал бы всё подряд, поэтому лишние дублируют
-    // последний нужный ID. Найденный кадр кнопки занимает свободный слот.
+    // RXB0 is served by filters 0..1, RXB1 by filters 2..5.
+    // An unused filter would let everything through, so extra slots duplicate
+    // the last wanted ID. A learned button frame takes a free slot.
     for (uint8_t i = 0; i < 6; ++i) {
       uint32_t id = kWanted[i < N_WANTED ? i : N_WANTED - 1];
       if (i == N_WANTED && binding.valid) id = binding.id;
@@ -124,24 +124,24 @@ static void setup_can() {
     }
   }
 
-  // NORMAL, а не LISTENONLY: устройство опрашивает DME о температуре
-  // впуска, а для этого нужно передавать. Это осознанная смена посадки —
-  // до появления опроса прошивка физически не могла отправить ни кадра.
-  // Запрос ровно один, раз в секунду; см. docs/diag-jobs.md.
+  // NORMAL, not LISTENONLY: the device polls DME for intake temperature,
+  // which requires transmitting. This is an intentional change in posture —
+  // before polling was added, the firmware physically could not send a frame.
+  // Exactly one request per second; see docs/diag-jobs.md.
   can.setMode(MCP_NORMAL);
   pinMode(PIN_CAN_INT, INPUT);
 }
 
-// Уровень кнопки обновляется только приходом её кадра. Сбрасывать его на
-// каждом проходе loop() нельзя: кадры идут периодически, между ними уровень
-// не меняется, и обнуление давало бы ложные отпускания.
+// Button level updates only when its frame arrives. Clearing it on every
+// loop() iteration would be wrong: frames are periodic, the level stays
+// unchanged between them, and resetting it would cause false releases.
 static bool btn_level = false;
 
 static void poll_rx() {
   const uint32_t now = millis();
   while (digitalRead(PIN_CAN_INT) == LOW) {
-    // Тип диктует библиотека: INT32U — это unsigned long, а не uint32_t.
-    // На AVR они совпадают, на 32-битных платформах нет.
+    // Type dictated by the library: INT32U is unsigned long, not uint32_t.
+    // They match on AVR, but not on 32-bit platforms.
     unsigned long id = 0;
     uint8_t len = 0, buf[8];
     if (can.readMsgBuf(&id, &len, buf) != CAN_OK) break;
@@ -183,18 +183,17 @@ static void update_alerts() {
   cur_alert = alerts::evaluate(d.coolant_c, PtCan::fresh(d.coolant_ms, now),
                                d.atf_c, PtCan::fresh(d.atf_ms, now));
 
-  // Желаемое состояние светодиода: 0 погашен, 1 красный (двигатель),
-  // 2 оранжевый (коробка). Медленное мигание — период BLINK_MS.
+  // Desired LED state: 0 off, 1 red (engine),
+  // 2 orange (gearbox). Slow blink with period BLINK_MS.
   uint8_t want = 0;
   if (cur_alert != Alert::None && (now / BLINK_MS) % 2)
     want = (cur_alert == Alert::CoolantHot) ? 1 : 2;
 
-  // ВАЖНО: FastLED.show() на AVR запрещает прерывания на всё время
-  // передачи. Вызов на каждом проходе loop() держал бы процессор с
-  // выключенными прерываниями почти постоянно: начинает отставать millis(),
-  // а на нём висит вся логика протухания данных, ломается tone() и
-  // страдает приём по I2C. Поэтому дёргаем только при смене состояния —
-  // это пара раз в секунду вместо тысяч.
+  // IMPORTANT: FastLED.show() disables interrupts on AVR for the entire
+  // transfer. Calling it on every loop() pass would keep interrupts off
+  // almost continuously: millis() starts lagging (breaking all staleness
+  // logic), tone() breaks, and I2C reception suffers. So only call it on
+  // state changes — a couple of times per second instead of thousands.
   static uint8_t shown = 0xFF;
   if (want != shown) {
     shown = want;
@@ -224,7 +223,7 @@ static void poll_learn() {
       break;
 
     case LearnPhase::Hold:
-      // Нажатие ловится в poll_rx; сюда попадаем только если не дождались.
+      // Press is caught in poll_rx; we only reach here on timeout.
       if (now - learn_t0 >= LEARN_HOLD_MS) {
         learn_phase = LearnPhase::Failed;
         learn_t0 = now;
@@ -235,8 +234,8 @@ static void poll_learn() {
     case LearnPhase::Failed:
       if (now - learn_t0 >= LEARN_SAVED_MS) {
         learn_phase = LearnPhase::None;
-        // Обучение шло с открытыми фильтрами; теперь можно сузить приём
-        // до нужных кадров и добавить туда найденную кнопку.
+        // Learning ran with open filters; now narrow reception back down
+        // to the wanted frames and include the learned button frame.
         setup_can();
       }
       break;
@@ -255,8 +254,8 @@ static void poll_button() {
   }
 }
 
-// Вся вёрстка живёт в lib/Screen на C-API u8g2 — тот же код гоняет
-// симулятор на хосте (см. sim/), поэтому картинка не расходится с реальной.
+// All layout lives in lib/Screen using the u8g2 C API — the host simulator
+// runs the exact same code (see sim/), so the rendering matches hardware.
 static void draw() {
   const uint32_t now = millis();
   const PtCanData& d = pt.data();
@@ -282,8 +281,8 @@ static void draw() {
   sd.iat_c = dg.data().iat_c;
   sd.iat_ok = Diag::fresh(dg.data().iat_ms, now);
 
-  // Топливо остаётся пустым: KOMBI не на PT-CAN, а масштаб ответа
-  // STATUS_TANKINHALT в SGBD не задокументирован. См. docs/diag-jobs.md.
+  // Fuel stays empty: KOMBI is not on PT-CAN, and the scaling of the
+  // STATUS_TANKINHALT response is not documented in SGBD. See docs/diag-jobs.md.
   sd.fuel_ok = false;
   sd.tanks_ok = false;
 
@@ -302,7 +301,7 @@ void setup() {
   FastLED.show();
 
   ee_load();
-  // Привязки нет — значит первое включение, уходим в обучение.
+  // No binding yet — first power-up, enter learning mode.
   if (!binding.valid) {
     learn_phase = LearnPhase::Baseline;
     learn_t0 = millis();
@@ -311,14 +310,13 @@ void setup() {
 
   setup_can();
 
-  // Сторожевой таймер включается последним: инициализация дисплея и
-  // MCP2515 не должна его тревожить. Устройство живёт в машине без
-  // присмотра, зависший блок там никто не перезагрузит.
+  // Enable the watchdog last: display and MCP2515 init must not trigger it.
+  // The device runs unattended in the car, where nobody will reset a hung unit.
   //
-  // Безопасно именно потому, что плата на новом загрузчике (Optiboot,
-  // board = nanoatmega328new): он сбрасывает флаг WDRF и снимает таймер
-  // при старте. Старый загрузчик после срабатывания WDT уходил в
-  // бесконечную перезагрузку.
+  // This is safe specifically because the board uses the new bootloader
+  // (Optiboot, board = nanoatmega328new): it clears WDRF and disables the
+  // watchdog on startup. The old bootloader entered an infinite reset loop
+  // after a WDT reset.
   wdt_enable(WDTO_2S);
 }
 

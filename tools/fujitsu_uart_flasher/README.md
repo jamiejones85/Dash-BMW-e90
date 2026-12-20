@@ -1,71 +1,73 @@
-# Дамп flash MB90F395HA через UART (Boot ROM Fujitsu)
+# Dumping MB90F395HA Flash via UART (Fujitsu Boot ROM)
 
 > [!WARNING]
-> **`fujitsu_flasher.py` в этой папке не проверен и для работы не годится.**
-> Коды его команд (`0x05`, `0x10`, `0x40` …) не взяты ни из одного
-> документа Fujitsu и ни разу не получили ответа от чипа (проверка
-> 2026-10-24). Скрипт запускается только с флагом `--unverified-protocol`.
-> Для дампа используйте **isp-mb9x** — ниже.
+> **`fujitsu_flasher.py` in this folder is unverified and is not suitable for use.**
+> Its command opcodes (`0x05`, `0x10`, `0x40` …) were not taken from any
+> Fujitsu document and have never received a response from the chip (tested
+> 2026-10-24). The script runs only with the `--unverified-protocol` flag.
+> Use **isp-mb9x** to dump the flash — see below.
 
-## Чем читать
+## What to Use for Reading
 
-**isp-mb9x 3.00** (Windows, командная строка) — работает поверх файлов
-официального «FUJITSU FLASH MCU Programmer for F2MC-16LX»: ему нужен
-`CHIPDEF.ini` из установленной программы Fujitsu (путь задаётся в
-`isp-mb9x.cfg`, у программы Fujitsu он в `C:\Program Files (x86)\…`).
+**isp-mb9x 3.00** (Windows, command line) — works on top of the files from
+the official "FUJITSU FLASH MCU Programmer for F2MC-16LX": it requires
+`CHIPDEF.ini` from the installed Fujitsu utility (the path is set in
+`isp-mb9x.cfg`; in the Fujitsu utility it is located in `C:\Program Files (x86)\…`).
 
-Команда **только чтения** (ключ `/R` — read; без него программа стирает и
-пишет чип, поэтому `/R` обязателен):
+**Read-only** command (the `/R` switch means read; without it the tool erases
+and writes the chip, so `/R` is mandatory):
 
 ```
 .\isp-mb9x.exe /LCOM4 /t /a /o4 /MB90F395H /b kombi_dump.bin /R /sf80000
 ```
 
-| Ключ | Смысл |
+| Switch | Meaning |
 |---|---|
-| `/LCOM4` | COM-порт переходника (подставьте свой номер) |
-| `/t` | не дёргать RTS/DTR — сброс делаем вручную |
-| `/a` | автоподбор скорости |
-| `/o4` | частота кварца 4 МГц (проверьте маркировку кварца на своей плате) |
-| `/MB90F395H` | тип микроконтроллера |
-| `/b kombi_dump.bin` | файл, куда сохранить дамп (обязателен и для чтения) |
-| `/R` | **только чтение** |
-| `/sf80000` | начальный адрес flash |
+| `/LCOM4` | Adapter COM port (substitute your own port number) |
+| `/t` | Do not toggle RTS/DTR — reset is performed manually |
+| `/a` | Automatic baud rate detection |
+| `/o4` | 4 MHz crystal frequency (check the crystal marking on your board) |
+| `/MB90F395H` | Microcontroller type |
+| `/b kombi_dump.bin` | Output file for saving the dump (required even for reading) |
+| `/R` | **Read-only** |
+| `/sf80000` | Flash start address |
 
-Ключи — из реального запуска программы владельцем проекта, кроме `/o4`: тогда
-стоял `/o5`, но кварц на плате оказался 4 МГц. Синхронизации с чипом ещё не было.
+The switches come from an actual run by the project owner, except `/o4`: that
+run used `/o5`, but the crystal on the board turned out to be 4 MHz. Sync with
+the chip has not been achieved yet.
 
-## Подключение
+## Wiring
 
-Актуальные схемы обоих вариантов — на странице
+Up-to-date diagrams for both variants are on
 [rzhavoezubilo.github.io/Dash-BMW-e90/uart/](https://rzhavoezubilo.github.io/Dash-BMW-e90/uart/)
-и в [FUJITSU_MB90F395_UART_PINOUT.md](../../docs/hardware/FUJITSU_MB90F395_UART_PINOUT.md) §3.
-Начинать с **варианта A** — с ним сторонний участник реально снял дамп:
+and in [FUJITSU_MB90F395_UART_PINOUT.md](../../docs/hardware/FUJITSU_MB90F395_UART_PINOUT.md) §3.
+Start with **variant A** — a third-party contributor successfully dumped the
+flash using it:
 
 ```
-TXD переходника -> SIN0, pin 7
-RXD переходника <- SOT0, pin 5
-GND переходника -> VSS,  pin 16
-MD2 (87), MD1 (88) -> +5 В (подтяжка на плате, проверить мультиметром)
+Adapter TXD -> SIN0, pin 7
+Adapter RXD <- SOT0, pin 5
+Adapter GND -> VSS,  pin 16
+MD2 (87), MD1 (88) -> +5 V (pulled up on board; verify with a multimeter)
 MD0 (89)            -> GND
-P00 (93), P01 (94)  -> GND через ~10 кОм
-переходник в режиме 5 В, его VCC не подключать
+P00 (93), P01 (94)  -> GND via ~10 kOhm
+Adapter in 5 V mode; do not connect its VCC
 ```
 
-Плата питается отдельно, +12 В на разъём X11175 (pin 9 = +12 В, pin 18 = GND).
+Power the board separately with +12 V on connector X11175 (pin 9 = +12 V, pin 18 = GND).
 
-## Порядок
+## Procedure
 
-1. Запаять по варианту A, проверить мультиметром +5 В на MD2/MD1 и
-   отсутствие перемычек между соседними выводами.
-2. Подать питание, запустить команду выше, затем коротко замкнуть
-   RST (pin 90) на GND.
-3. **Прочитать дважды** в разные файлы и сравнить — дамп годится, только
-   если файлы совпадают байт в байт:
-   В PowerShell (должно ответить «различия не найдены»):
+1. Solder according to variant A, then verify with a multimeter that MD2/MD1 are
+   at +5 V and that there are no solder bridges between adjacent pins.
+2. Apply power, run the command above, then briefly short
+   RST (pin 90) to GND.
+3. **Read twice** into different files and compare — the dump is valid only
+   if both files match byte for byte.
+   In PowerShell (it should respond "no differences encountered"):
    ```
    fc.exe /b kombi_dump_1.bin kombi_dump_2.bin
    ```
-4. Сохранить дамп в `local-firmware/` (он не попадает в репозиторий) —
-   это резервная копия и исходник для патча.
-5. Если синхронизации нет — попробовать вариант B целиком, не по одному проводу.
+4. Save the dump into `local-firmware/` (gitignored, not committed to the
+   repository) — this is your backup and source file for patching.
+5. If sync fails, try variant B in full rather than swapping wires one by one.

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Синхронизирует site/emulator/simulator.html с tools/ui_simulator/index.html.
+"""Synchronizes site/emulator/simulator.html with tools/ui_simulator/index.html.
 
-Источник истины — tools/ui_simulator/index.html (самостоятельный инструмент,
-им же пользуются локально при разработке прошивки). Страница сайта
-встраивает его через iframe, чтобы не дублировать Tailwind-разметку и JS
-вручную и не разойтись с оригиналом по мере его доработки.
+The source of truth is tools/ui_simulator/index.html (a standalone tool that
+is also used locally during firmware development). The site page embeds it
+via an iframe so we do not duplicate the Tailwind markup and JS manually or
+drift out of sync with the original as it evolves.
 
 Usage:
     python3 tools/site/sync_emulator.py
-    python3 tools/site/sync_emulator.py --check   # код 1, если копия устарела
+    python3 tools/site/sync_emulator.py --check   # exit code 1 if copy is stale
 """
 from __future__ import annotations
 
@@ -24,11 +24,11 @@ OUT = REPO / "site" / "emulator" / "simulator.html"
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true",
-                     help="только проверить, что simulator.html совпадает с источником")
+                     help="only check that simulator.html matches the source")
     args = ap.parse_args()
 
     if not SRC.exists():
-        print(f"нет источника: {SRC}", file=sys.stderr)
+        print(f"missing source: {SRC}", file=sys.stderr)
         return 1
 
     content = SRC.read_text(encoding="utf-8")
@@ -36,13 +36,13 @@ def main() -> int:
     if args.check:
         current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
         if current != content:
-            print(f"{OUT} устарел относительно {SRC} -- запустите без --check", file=sys.stderr)
+            print(f"{OUT} is out of date relative to {SRC} -- run without --check", file=sys.stderr)
             return 1
-        print(f"OK: {OUT} в синхроне с {SRC}")
+        print(f"OK: {OUT} is in sync with {SRC}")
         return 0
 
     OUT.write_text(content, encoding="utf-8")
-    print(f"записано {OUT} ({len(content)} байт из {SRC})")
+    print(f"wrote {OUT} ({len(content)} bytes from {SRC})")
     return 0
 
 

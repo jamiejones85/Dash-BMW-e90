@@ -48,7 +48,7 @@ Decoded with decoderPrg.py (BimmerDis port, from ~/Work/Develop/symfony/BimmerDa
 - `C_AEI_SCHREIBEN` @ 0x000305BE -- Aenderungsindex der Codierdaten schreiben  **[CODING]**
 - `C_AEI_AUFTRAG` @ 0x0003195B -- Aenderungsindex der Codierdaten schreiben und ruecklesen  **[CODING]**
 - `C_C_LESEN` @ 0x00033A48 -- Codierdaten lesen  **[CODING]**
-- `C_C_SCHREIBEN` @ 0x00034ECF -- Codierdaten schreiben  **[CODING -- главный джоб NCS Expert]**
+- `C_C_SCHREIBEN` @ 0x00034ECF -- Codierdaten schreiben  **[CODING -- main NCS Expert job]**
 - `C_C_AUFTRAG` @ 0x00036384 -- Codierdaten schreiben und ruecklesen  **[CODING]**
 - `SERIENNUMMER_LESEN` @ 0x000386FD -- Hersteller Seriennummer lesen
 - `ZIF_LESEN` @ 0x00039B9A -- Auslesen des Zulieferinfofeldes
@@ -71,8 +71,8 @@ Decoded with decoderPrg.py (BimmerDis port, from ~/Work/Develop/symfony/BimmerDa
 - `AIF_SCHREIBEN` @ 0x00050874 -- Schreiben des Anwender Informations Feldes
 - `SG_RESET_OHNE_UHR_DATUM` @ 0x00054EF7 -- Steuergeraete Reset ausloesen
 - `UHRZEIT_DATUM_STELLEN` @ 0x000552A0 -- Uhrzeit und Datum stellen
-- `CODIERDATEN_LESEN` @ 0x00055FFA  **[CODING]** (чтение блока 0x3000-0x3FFF по номеру блока)
-- `C_CHECKSUMME` @ 0x0005665A -- Checksumme generieren und in BINAER_BUFFER schreiben  **[CODING -- считает контрольную сумму блока коддинга]**
+- `CODIERDATEN_LESEN` @ 0x00055FFA  **[CODING]** (reads block 0x3000-0x3FFF by block number)
+- `C_CHECKSUMME` @ 0x0005665A -- Checksumme generieren und in BINAER_BUFFER schreiben  **[CODING -- computes the coding block checksum]**
 - `STEUERN_LEUCHTEN` @ 0x00056DAA -- Kontrolleuchten im Kombi ansteuern
 - `STEUERN_LEUCHTEN_BLAU` @ 0x000581A0 -- Blaue Leuchten im Kombi ansteuern
 - `STEUERN_LEUCHTEN_GELB` @ 0x0005854E -- Gelbe Leuchten im Kombi ansteuern
@@ -84,17 +84,17 @@ Decoded with decoderPrg.py (BimmerDis port, from ~/Work/Develop/symfony/BimmerDa
 - `STEUERN_BLINKER_AUS` @ 0x0005A673 -- Wenn vorher der Job STEUERN_BLINKER aufgerufen wurde
 - `STEUERN_SELBSTTEST_EIN` @ 0x0005AA1D -- Schaltet den Selbttest ein
 - `STEUERN_SELBSTTEST_AUS` @ 0x0005B02E -- Schaltet den Selbsttest wieder aus
-- `STEUERN_TACHO` @ 0x0005B3D8 -- Tacho auf beliebige Geschwindigkeit (0..300) setzen  (временно, сессия)
+- `STEUERN_TACHO` @ 0x0005B3D8 -- Tacho auf beliebige Geschwindigkeit (0..300) setzen  (temporary, session)
 - `STEUERN_TACHO_AUS` @ 0x0005C1BF -- Schaltet den Tacho-Vorgabemodus wieder aus
-- `STEUERN_DREHZAHL` @ 0x0005C569 -- DrehZahlMesser in 1/min vorgeben  (временно, сессия)
+- `STEUERN_DREHZAHL` @ 0x0005C569 -- DrehZahlMesser in 1/min vorgeben  (temporary, session)
 - `STEUERN_DREHZAHL_AUS` @ 0x0005D3C3 -- Schaltet den DZM-Vorgabemodus wieder aus
-- `STEUERN_KVA` @ 0x0005D76D -- Momentanverbrauch in L/100km vorgeben  (временно, сессия)
+- `STEUERN_KVA` @ 0x0005D76D -- Momentanverbrauch in L/100km vorgeben  (temporary, session)
 - `STEUERN_KVA_AUS` @ 0x0005E8E4 -- Schaltet den KVA-Vorgabemodus wieder aus
 - `STEUERN_TANK` @ 0x0005EC8E -- Tankinhalt in % vorgeben
 - `STEUERN_TANK_AUS` @ 0x0005F951 -- Schaltet den Tank-Vorgabemodus wieder aus
-- `STEUERN_ACC_ZEIGER` @ 0x0005FCFB -- Geschwindigkeit fuer ACC-Zeiger in km/h vorgeben  (временно, сессия)
+- `STEUERN_ACC_ZEIGER` @ 0x0005FCFB -- Geschwindigkeit fuer ACC-Zeiger in km/h vorgeben  (temporary, session)
 - `STEUERN_ACC_ZEIGER_AUS` @ 0x00060D5B -- Schaltet den ACC-Zeiger-Vorgabemodus wieder aus
-- `STEUERN_VWF` @ 0x00061105 -- Drehzahl fuer DZM-Vorwarnfeld-Zeiger in 1/min vorgeben  (временно, сессия)
+- `STEUERN_VWF` @ 0x00061105 -- Drehzahl fuer DZM-Vorwarnfeld-Zeiger in 1/min vorgeben  (temporary, session)
 - `STEUERN_VWF_AUS` @ 0x00062001 -- Schaltet den VWF-Zeiger-Vorgabemodus wieder aus
 - `STATUS_TANKINHALT` @ 0x000623AB -- Literwerte der Tank-Hebelgeber 1 und 2,
 - `STATUS_A_TEMP_LESEN` @ 0x00062D56 -- A-Temp, Anzeige und Rohwert lesen
@@ -127,21 +127,21 @@ Decoded with decoderPrg.py (BimmerDis port, from ~/Work/Develop/symfony/BimmerDa
 - `STATUS_BETRIEBSDATEN_LESEN` @ 0x000702C1 -- liest ausgewaehlte Daten aus CBS Betriebsdaten aus
 - `STATUS_ZEITSTRAHL` @ 0x00071854 -- gibt CBS Daten fuer den Annahmerechner in der Reihenfolge Header
 - `STEUERN_CBS_KM_PER_YEAR` @ 0x0007295C -- Vorgabe Km/Jahr fuer CBS
-- `STEUERN_CBS_SC_CODIERUNG` @ 0x00072DE5 -- CBS Servicecall Enable/Disable Codierung.  **[CODING-подобный]**
+- `STEUERN_CBS_SC_CODIERUNG` @ 0x00072DE5 -- CBS Servicecall Enable/Disable Codierung.  **[CODING-like]**
 - `STATUS_CBS_WOCHEN_KM` @ 0x0007410D -- gibt die Daten des KM pro Woche-Algorithmus aus CBS Betriebsdaten Header aus
 - `MOTORTYP` @ 0x0007541D -- im Kombi codierter Motortyp ermitteln
 - `STEUERN_TESTBITMAP` @ 0x000774AE -- Testbitmap im Display darstellen
 - `STEUERN_TESTBITMAP_AUS` @ 0x00077A7B -- Testbitmap im Display wieder abschalten
 - `STATUS_CHECKCONTROL_HISTORY` @ 0x00077E25 -- CC-Meldungsspeicher aus Kombi lesen
 - `ZEIGERZAHL` @ 0x000785FE -- Ermittelt aus den Codierdaten die Anzahl der im Kombi
-- `STATUS_BOS_CODIERUNG` @ 0x0007B2F3 -- CBS Codierung fuer alle einzelnen CBS Groessen.  **[CODING-подобный]**
-- `STEUERN_BOS_CODIERUNG` @ 0x0007BB31 -- CBS Codierung fuer alle einzelnen CBS Groessen.  **[CODING-подобный]**
+- `STATUS_BOS_CODIERUNG` @ 0x0007B2F3 -- CBS Codierung fuer alle einzelnen CBS Groessen.  **[CODING-like]**
+- `STEUERN_BOS_CODIERUNG` @ 0x0007BB31 -- CBS Codierung fuer alle einzelnen CBS Groessen.  **[CODING-like]**
 - `STATUS_GLOBAL_KM` @ 0x0007CECD -- liest den GWSZ aus KI RAM, EEPROM & CAS
 - `STATUS_KI` @ 0x0007DF20 -- Liest Block.
 - `RINGBUF_INIT` @ 0x0007E356 -- Initialisiert den Ringbuffer
 - `LESEN_RINGBUF` @ 0x0007E6FF -- Liest den Ringbuffer Inhalt
 - `STATUS_NTC1` @ 0x0007F033 -- Liefert den ADC-Wert von Kanal 3 (NTC1)
-- `LESEN_CODIERBLOCK` @ 0x0007F492 -- Codierdatenblock aus EEPROM auslesen  **[CODING, низкоуровневый]**
+- `LESEN_CODIERBLOCK` @ 0x0007F492 -- Codierdatenblock aus EEPROM auslesen  **[CODING, low-level]**
 - `RESTORE_PIA_DEFAULT` @ 0x0007FB87 -- PIA Schluesselwerte mit Defaultschluesselwerten ueberschreiben
 - `LESEN_PIA_WERTE` @ 0x00081496 -- PIA Schluesselwerte auslesen
 - `STEUERN_CCG` @ 0x00084B26 -- CC Gong ausloesen
@@ -149,28 +149,29 @@ Decoded with decoderPrg.py (BimmerDis port, from ~/Work/Develop/symfony/BimmerDa
 - `STEUERN_ATEMP_RESET` @ 0x000857FF -- A-Temp-Berechnung zurücksetzen (den Rohwert in die Anzeige übernehmen)
 - `LESEN_HW_AENDERUNGSINDEX_PRODUKTIONSORT` @ 0x00085BA8 -- Hardware-Aenderungsindex lesen
 - `STATUS_CBS_ANZEIGE` @ 0x00086600
-- `STEUERN_ANPASSEN_ACC_KENNLINIE_SVDO` @ 0x00087363 -- DATENSATZ anpassen  (калибровка кривой стрелки ACC, NVRAM, без подписи)
-- `STEUERN_ANPASSEN_LCD_KENNLINIE_SVDO` @ 0x00089BDF -- DATENSATZ anpassen  (калибровка кривой LCD-стрелки, NVRAM, без подписи)
+- `STEUERN_ANPASSEN_ACC_KENNLINIE_SVDO` @ 0x00087363 -- DATENSATZ anpassen  (ACC needle curve calibration, NVRAM, unsigned)
+- `STEUERN_ANPASSEN_LCD_KENNLINIE_SVDO` @ 0x00089BDF -- DATENSATZ anpassen  (LCD needle curve calibration, NVRAM, unsigned)
 
-## Итог: три разных класса джобов
+## Summary: Three Distinct Classes of Jobs
 
-1. **NCS Expert коддинг (FSW/PSW)** -- отдельная, самостоятельная группа джобов
-   `C_C_LESEN`/`C_C_SCHREIBEN`/`C_C_AUFTRAG` (главные), плюс вспомогательные
+1. **NCS Expert coding (FSW/PSW)** -- a separate, standalone group of jobs:
+   `C_C_LESEN`/`C_C_SCHREIBEN`/`C_C_AUFTRAG` (primary), plus auxiliary jobs
    `C_CI_LESEN`, `C_FG_*`, `C_AEI_*`, `CODIERDATEN_LESEN`, `LESEN_CODIERBLOCK`,
-   `C_CHECKSUMME`. Работают через KWP2000 `$22`/`$2E` (ReadDataByCommonIdentifier /
-   WriteDataByCommonIdentifier) на диапазон идентификаторов `$3000-$3EFF`
-   (CodingDataSet) -- это НЕ SPEICHER_LESEN/SPEICHER_SCHREIBEN и не универсальный
-   адресный доступ. `C_C_SCHREIBEN` явно помечен "Standard Codierjob" -- это и есть
-   тот самый механизм, которым пишет NCS Expert.
-   Перед записью коддинга считается **контрольная сумма** (джоб `C_CHECKSUMME`,
-   "Optionaler Codierjob") -- это просто checksum над буфером, а не крипто-подпись.
+   `C_CHECKSUMME`. They operate via KWP2000 `$22`/`$2E` (ReadDataByCommonIdentifier /
+   WriteDataByCommonIdentifier) over the identifier range `$3000-$3EFF`
+   (CodingDataSet) -- this is NOT `SPEICHER_LESEN`/`SPEICHER_SCHREIBEN` and not generic
+   address-based access. `C_C_SCHREIBEN` is explicitly marked "Standard Codierjob" --
+   this is the exact mechanism NCS Expert uses to write.
+   Before writing coding data, a **checksum** is computed (job `C_CHECKSUMME`,
+   "Optionaler Codierjob") -- this is simply a checksum over the buffer, not a
+   cryptographic signature.
 
-2. **SPEICHER_LESEN / SPEICHER_SCHREIBEN** -- универсальный низкоуровневый доступ
-   к памяти по сегменту+адресу (ROMI, ROMX, NVRAM, RAMIS, RAMXX, FLASH, UIFM, VODM,
-   FLASHX, RAMIL). Отдельный от коддинга механизм; используется, в частности,
-   калибровочными джобами `STEUERN_ANPASSEN_ACC_KENNLINIE_SVDO` /
-   `STEUERN_ANPASSEN_LCD_KENNLINIE_SVDO` (пишут в NVRAM, тоже без подписи).
+2. **SPEICHER_LESEN / SPEICHER_SCHREIBEN** -- generic low-level memory access
+   by segment+address (ROMI, ROMX, NVRAM, RAMIS, RAMXX, FLASH, UIFM, VODM,
+   FLASHX, RAMIL). A separate mechanism from coding; used, in particular, by the
+   calibration jobs `STEUERN_ANPASSEN_ACC_KENNLINIE_SVDO` /
+   `STEUERN_ANPASSEN_LCD_KENNLINIE_SVDO` (they write to NVRAM, also unsigned).
 
 3. **Firmware/Flash** -- `AUTHENTISIERUNG_*`, `FLASH_LOESCHEN`, `FLASH_SCHREIBEN*`,
-   `FLASH_SIGNATUR_PRUEFEN`. Единственная группа, где есть challenge-response
-   авторизация и криптографическая подпись после записи.
+   `FLASH_SIGNATUR_PRUEFEN`. The only group that uses challenge-response
+   authentication and a cryptographic signature after writing.

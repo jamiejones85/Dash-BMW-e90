@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""Сплошной поиск по SP-Daten: job'ы, читающие широковещательные кадры CAN.
+"""Full scan across SP-Daten: jobs that read broadcast CAN frames.
 
-У некоторых блоков есть job'ы вида STATUS_F_CAN_*, которые возвращают
-содержимое чужого шинного сообщения, уже разобранное на именованные поля.
-Идентификатор запроса у них равен CAN-ID кадра:
+Some ECUs expose STATUS_F_CAN_* jobs that return the contents of another
+bus message already parsed into named fields. Their request identifier equals
+the frame's CAN ID:
 
-    STATUS_F_CAN_TASTER_AUDIO_TEL   22 01 D6   ->  кадр 0x1D6, шесть кнопок руля
+    STATUS_F_CAN_TASTER_AUDIO_TEL   22 01 D6   ->  frame 0x1D6, six wheel buttons
 
-Это описание кадра со стороны изготовителя, а не корреляция по логам, —
-поэтому такие job'ы ценны для наполнения DBC.
+This is the manufacturer's own description of the frame rather than log
+correlation, making these jobs valuable for populating a DBC.
 
-Критерии отбора. Сервис 0x22 (ReadDataByCommonIdentifier) используется не
-только для чтения кадров, но и для блоков кодирования (0x3000-0x3EFF), так
-что одного идентификатора мало. Отсюда два уровня:
+Selection criteria. Service 0x22 (ReadDataByCommonIdentifier) is also used
+for coding blocks (0x3000-0x3EFF), so the identifier alone is not enough.
+Hence two confidence levels:
 
-  ВЫСОКИЙ  — идентификатор попадает в диапазон CAN 0x000-0x7FF И в
-             комментарии есть Botschaft / Nachricht / F_CAN
-  НИЗКИЙ   — только диапазон; сюда попадает и посторонее, нужен глазами
+  HIGH  — identifier falls in CAN range 0x000-0x7FF AND the comment mentions
+          Botschaft / Nachricht / F_CAN
+  LOW   — range match only; includes extraneous entries, review manually
 
-Использование:
-    python3 tools/scan_fcan.py <каталог с .prg> [файл-отчёта.md]
+Usage:
+    python3 tools/scan_fcan.py <dir-with-.prg> [report-file.md]
 """
 
 import os
@@ -35,7 +35,7 @@ TELEGRAM = re.compile(r"move\s+S\d+,\{([^}]*)\}")
 BYTE = re.compile(r"\$([0-9A-F]{2})\.B")
 BUS_WORD = re.compile(r"botschaft|nachricht|F_?CAN", re.I)
 
-# Блоки кодирования читаются тем же сервисом 0x22 — отсекаем по диапазону.
+# Coding blocks are read with the same 0x22 service — exclude by range.
 CODING_LO, CODING_HI = 0x3000, 0x3EFF
 
 
@@ -113,14 +113,14 @@ def main():
     weak.sort()
 
     lines = []
-    lines.append(f"Просмотрено файлов: {len(files)}, ошибок разбора: {errors}")
-    lines.append(f"Уверенных совпадений: {len(strong)}, "
-                 f"уникальных кадров: {len(by_id)}")
-    lines.append(f"Слабых (только по диапазону): {len(weak)}")
+    lines.append(f"Files scanned: {len(files)}, parse errors: {errors}")
+    lines.append(f"High-confidence matches: {len(strong)}, "
+                 f"unique frames: {len(by_id)}")
+    lines.append(f"Low-confidence (range only): {len(weak)}")
     lines.append("")
-    lines.append("## Кадры, описанные заводом")
+    lines.append("## Factory-documented frames")
     lines.append("")
-    lines.append("| CAN ID | Блок | Job | Полей | Комментарий |")
+    lines.append("| CAN ID | ECU | Job | Fields | Comment |")
     lines.append("|---|---|---|---|---|")
     for ident, ecu, name, nres, note in strong:
         lines.append(f"| `0x{ident:03X}` | {ecu} | `{name}` | {nres} | {note} |")
@@ -130,7 +130,7 @@ def main():
     if report:
         with open(report, "w") as f:
             f.write(out + "\n")
-        print(f"\nотчёт записан: {report}", file=sys.stderr)
+        print(f"\nreport written: {report}", file=sys.stderr)
     return 0
 
 

@@ -1,59 +1,61 @@
-# Схема подключения и сборка
+# Wiring Diagram and Assembly
 
-Итоговая распайка устройства: дисплей, CAN, зуммер, светодиод и сенсорная
-кнопка. Здесь же — чем отличается отладка на столе от штатной установки.
-
----
-
-## Земля одна на всё устройство
-
-Короткий ответ на частый вопрос: **в устройстве ровно одна земля**. GND
-Arduino, GND модуля MCP2515, GND дисплея, зуммера, светодиода и масса кузова
-автомобиля — это всё **один и тот же провод**. Отдельной «земли CAN» не
-существует.
-
-**CAN H и CAN L землёй не являются.** Это дифференциальная пара: приёмник
-смотрит на разность напряжений между ними, а не на их уровень относительно
-массы. Соединять их с землёй нельзя ни при каких обстоятельствах.
-
-Тогда зачем масса вообще нужна, если сигнал дифференциальный? Затем, что
-трансиверу TJA1050 нужна собственная точка отсчёта, попадающая в допустимый
-диапазон синфазного напряжения шины. Без общей массы с машиной потенциал
-устройства «плавает», и трансивер выходит за этот диапазон — связи не будет
-либо она будет рваться.
-
-![Схема питания и земли](wiring/power-tree.svg)
-
-Отсюда и ответ про питание: **MCP2515 питается от Arduino**, а не от шины.
-Шина CAN не несёт питания вообще, в ней только два сигнальных провода.
+Final wiring of the device: display, CAN, buzzer, LED, and touch button. Also
+covers how bench debugging differs from permanent installation.
 
 ---
 
-## Цепочка питания
+## One Ground for the Entire Device
+
+Short answer to a common question: **the device has exactly one ground**.
+Arduino GND, MCP2515 module GND, display GND, buzzer GND, LED GND, and car
+chassis ground are all **the exact same wire**. There is no separate "CAN
+ground."
+
+**CAN H and CAN L are not ground.** They are a differential pair: the receiver
+looks at the voltage difference between them, not their level relative to
+ground. They must never be connected to ground under any circumstances.
+
+Then why is ground needed at all if the signal is differential? Because the
+TJA1050 transceiver needs its own reference point within the bus's allowed
+common-mode voltage range. Without a shared ground with the car, the device's
+potential floats, and the transceiver falls outside this range — communication
+either fails or keeps dropping out.
+
+![Power and ground diagram](wiring/power-tree.svg)
+
+That also answers the power question: **the MCP2515 is powered by the
+Arduino**, not by the bus. The CAN bus carries no power at all; it has only
+two signal wires.
+
+---
+
+## Power Chain
 
 ```
-+12 В (после зажигания) ──→ Mini360 ──→ 5.0 В ──→ Nano (вывод 5V)
-                                                     │
-масса кузова ───────────→ Mini360 ──→ GND ───────────┴──→ всё остальное
++12 V (switched ignition) ──→ Mini360 ──→ 5.0 V ──→ Nano (5V pin)
+                                                      │
+chassis ground ─────────────→ Mini360 ──→ GND ────────┴──→ everything else
 ```
 
-Ко всем модулям питание приходит **с Arduino**, а не отдельными проводами от
-преобразователя. Так проще разводка и гарантированно одна земля.
+All modules receive power **from the Arduino**, rather than separate wires
+from the buck converter. This keeps wiring simpler and guarantees a single
+ground.
 
-| От | К | Примечание |
+| From | To | Note |
 |---|---|---|
-| +12 В после зажигания | Mini360 `IN+` | не от постоянного плюса, см. предупреждение |
-| масса кузова | Mini360 `IN−` | |
-| Mini360 `OUT+` | Nano `5V` | **не в `VIN`** |
+| +12 V switched ignition | Mini360 `IN+` | not constant +12 V, see warning |
+| chassis ground | Mini360 `IN−` | |
+| Mini360 `OUT+` | Nano `5V` | **not `VIN`** |
 | Mini360 `OUT−` | Nano `GND` | |
 
-Вывод `VIN` рассчитан на 7–12 В и идёт через встроенный стабилизатор. Подавать
-на него 5 В нельзя: стабилизатор потеряет на себе около полутора вольт, и
-Arduino получит 3.5 В. Готовые 5 В подаются прямо на вывод `5V`.
+The `VIN` pin is rated for 7–12 V and feeds the onboard regulator. You cannot
+apply 5 V to it: the regulator drops about 1.5 V, leaving the Arduino with
+3.5 V. Regulated 5 V goes directly into the `5V` pin.
 
 ---
 
-## Полная распайка
+## Full Wiring
 
 ### Nano → MCP2515
 
@@ -67,8 +69,8 @@ Arduino получит 3.5 В. Готовые 5 В подаются прямо �
 | `D13` | `SCK` |
 | `D2` | `INT` |
 
-`D11`, `D12`, `D13` — аппаратный SPI, переназначить их нельзя. `D2` нужен
-именно потому, что это вход внешнего прерывания.
+`D11`, `D12`, `D13` are hardware SPI and cannot be reassigned. `D2` is
+required specifically because it is an external interrupt input.
 
 ### Nano → OLED
 
@@ -79,8 +81,8 @@ Arduino получит 3.5 В. Готовые 5 В подаются прямо �
 | `A4` | `SDA` |
 | `A5` | `SCL` |
 
-Провода паяются к плате дисплея напрямую, без гребёнки — она добавляет около
-10 мм высоты, которых в корпусе нет.
+Wires are soldered directly to the display board without pin headers — headers
+add about 10 mm of height that the enclosure does not have.
 
 ### Nano → WS2812B
 
@@ -90,19 +92,21 @@ Arduino получит 3.5 В. Готовые 5 В подаются прямо �
 | `GND` | `GND` |
 | `D6` | `DIN` |
 
-Светодиод один. У ленты есть вход `DIN` и выход `DOUT` — подключается вход.
+There is a single LED. Strips have a `DIN` input and a `DOUT` output — connect
+the input.
 
-### Nano → KY-006 (зуммер)
+### Nano → KY-006 (buzzer)
 
 | Nano | KY-006 |
 |---|---|
 | `D9` | `S` |
 | `GND` | `−` |
 
-Питание зуммеру не нужно: он пассивный, звук получается прямо из меандра на
-сигнальном выводе. Средний вывод на большинстве плат не подключён.
+The buzzer does not need power: it is passive, and sound comes directly from
+the square wave on the signal pin. The middle pin is unconnected on most
+boards.
 
-### Nano → TTP-223 (задел, в прошивке не используется)
+### Nano → TTP-223 (reserved, unused in firmware)
 
 | Nano | TTP-223 |
 |---|---|
@@ -110,162 +114,166 @@ Arduino получит 3.5 В. Готовые 5 В подаются прямо �
 | `GND` | `GND` |
 | `D3` | `I/O` |
 
-### MCP2515 → автомобиль
+### MCP2515 → Car
 
-| MCP2515 | Машина |
+| MCP2515 | Car |
 |---|---|
-| `CANH` | CAN High шины PT-CAN |
-| `CANL` | CAN Low шины PT-CAN |
+| `CANH` | PT-CAN bus CAN High |
+| `CANL` | PT-CAN bus CAN Low |
 
-Как найти пару и куда подключаться — в [field-test.md](field-test.md).
+How to find the pair and where to tap in is covered in
+[field-test.md](field-test.md).
 
 ---
 
-## Что выходит из корпуса
+## What Exits the Enclosure
 
-Через кабельный ввод ⌀7 идут **четыре провода**:
+**Four wires** pass through the ⌀7 cable gland:
 
-| Провод | Куда |
+| Wire | Destination |
 |---|---|
-| +12 В | цепь после зажигания |
-| GND | масса кузова |
-| CAN H | витая пара PT-CAN |
-| CAN L | витая пара PT-CAN |
+| +12 V | switched ignition circuit |
+| GND | chassis ground |
+| CAN H | PT-CAN twisted pair |
+| CAN L | PT-CAN twisted pair |
 
-CAN H и CAN L желательно свить между собой — так пара меньше ловит наводки.
-Сечения хватит любого монтажного, ток мизерный.
+CAN H and CAN L should ideally be twisted together so the pair picks up less
+noise. Any hookup wire gauge is plenty; current is negligible.
 
 ---
 
-## Потребление
+## Power Consumption
 
-| Узел | Ток при 5 В |
+| Stage | Current at 5 V |
 |---|---|
-| Arduino Nano | ~20 мА |
-| MCP2515 + TJA1050 | ~10 мА, кратко больше при передаче |
-| OLED | ~15 мА |
-| WS2812B, яркость 60/255 | ~10 мА в тревоге, иначе ~1 |
-| TTP-223 | ~5 мА |
-| **Итого** | **~60 мА** |
+| Arduino Nano | ~20 mA |
+| MCP2515 + TJA1050 | ~10 mA, briefly higher during TX |
+| OLED | ~15 mA |
+| WS2812B, brightness 60/255 | ~10 mA on alarm, otherwise ~1 |
+| TTP-223 | ~5 mA |
+| **Total** | **~60 mA** |
 
-Со стороны 12 В это около 30 мА. У Mini360 предел 1.8 А — запас
-многократный, греться ему не с чего.
-
----
-
-## Два режима подключения
-
-### На столе и при разведке шины
-
-Arduino питается **от ноутбука по USB**, Mini360 и 12 В не участвуют вообще.
-Но массу машины подключать всё равно нужно — ради общей точки отсчёта для
-трансивера.
-
-```
-ноутбук USB ──→ Nano (питание)
-масса машины ──→ Nano GND
-CAN H / CAN L ──→ MCP2515
-```
-
-### После установки
-
-USB отключён, питание идёт от машины:
-
-```
-+12 В после зажигания ──→ Mini360 ──→ Nano 5V
-масса кузова ──────────→ Mini360 ──→ Nano GND
-CAN H / CAN L ─────────────────────→ MCP2515
-```
-
-> **Не подключайте USB и 12 В одновременно.** На клонах Nano линия USB-питания
-> и вывод `5V` связаны без развязки, и два источника начинают бороться друг с
-> другом. Перед перепрошивкой снимайте питание с Mini360 — или хотя бы
-> вынимайте предохранитель в цепи +12 В.
+On the 12 V side that is about 30 mA. The Mini360 is rated for 1.8 A — ample
+headroom, nothing to make it heat up.
 
 ---
 
-## Порядок первого включения
+## Two Connection Modes
 
-Каждый шаг проверяет одну вещь. Пропускать нельзя — половина пунктов
-существует потому, что обратный порядок сжигает плату.
+### On the Bench and During Bus Reconnaissance
 
-1. **Настроить Mini360 без нагрузки.** Подать на вход 12 В, покрутить
-   подстроечник, добиться на выходе 5.0 В по мультиметру. Только после этого
-   подключать Arduino. При обратном порядке на выходе может оказаться входное
-   напряжение, и Nano вместе с дисплеем уходит в утиль за секунду.
-2. **Проверить терминатор на MCP2515.** Между `CANH` и `CANL` обесточенного
-   модуля не должно быть ~120 Ом. Если есть — выпаять, см.
+The Arduino is powered **from the laptop over USB**; Mini360 and 12 V are not
+involved at all. You still need to connect chassis ground, though — for the
+transceiver's common reference point.
+
+```
+laptop USB ──────→ Nano (power)
+chassis ground ──→ Nano GND
+CAN H / CAN L ───→ MCP2515
+```
+
+### After Installation
+
+USB is disconnected; power comes from the car:
+
+```
++12 V switched ignition ──→ Mini360 ──→ Nano 5V
+chassis ground ───────────→ Mini360 ──→ Nano GND
+CAN H / CAN L ────────────────────────→ MCP2515
+```
+
+> **Do not connect USB and 12 V at the same time.** On Nano clones the USB
+> power rail and the `5V` pin are tied together without isolation, so the two
+> sources fight each other. Disconnect power from the Mini360 before
+> reflashing — or at least pull the fuse on the +12 V line.
+
+---
+
+## First Power-On Sequence
+
+Each step checks one thing. Do not skip any — half the items exist because
+doing them in reverse fries the board.
+
+1. **Adjust the Mini360 with no load.** Apply 12 V to the input, turn the trim
+   pot, and dial in 5.0 V on the output with a multimeter. Only then connect
+   the Arduino. Doing it in reverse can put the input voltage on the output,
+   killing the Nano and display in a second.
+2. **Check the terminator on the MCP2515.** There should not be ~120 Ω between
+   `CANH` and `CANL` on the unpowered module. If there is, desolder it; see
    [field-test.md](field-test.md).
-3. **Собрать всё, кроме CAN.** Питание, дисплей, зуммер, светодиод.
-   Подать 5 В: дисплей должен показать экран с прочерками и `NO CAN`
-   в жёлтой полосе — то есть логика работает, а шины пока нет.
-4. **Подключить CAN.** При включённом зажигании прочерки должны смениться
-   значениями в течение секунды.
+3. **Assemble everything except CAN.** Power, display, buzzer, LED. Apply 5 V:
+   the display should show dashes and `NO CAN` in the yellow band — meaning
+   the logic is running and there is simply no bus yet.
+4. **Connect CAN.** With the ignition on, dashes should be replaced by values
+   within a second.
 
-Если на третьем шаге экран пуст — дело в питании или в I2C. Если на четвёртом
-остаётся `NO CAN` — MCP2515 не поднялся: кварц, распайка SPI или терминатор.
+If the screen is blank at step 3 — check power or I2C. If `NO CAN` persists at
+step 4 — the MCP2515 did not come up: check crystal, SPI wiring, or
+terminator.
 
 ---
 
-## Предупреждения
+## Warnings
 
-### Питание только после зажигания
+### Switched Ignition Power Only
 
-Контакт 16 колодки OBD и большинство силовых точек в салоне запитаны
-**постоянно**. Устройство потребляет около 30 мА от 12 В и в режиме стоянки
-не отключается.
+OBD pin 16 and most power points in the cabin are **always live**. The device
+draws about 30 mA at 12 V and does not shut down when parked.
 
-У E90 суммарный ток покоя в спящем режиме укладывается примерно в 30–50 мА.
-Наши 30 мА удваивают его: машина либо не уснёт как следует, либо посадит
-аккумулятор за несколько дней стоянки.
+On an E90, total quiescent sleep current is roughly 30–50 mA. Our 30 mA
+doubles it: the car will either fail to sleep properly or drain the battery
+over a few days parked.
 
-Берите +12 В с цепи, которая обесточивается вместе с зажиганием. Инструкция
-к серийному устройству того же назначения предлагает прикуриватель — но
-**проверьте свой мультиметром**: на части машин передний прикуриватель запитан
-постоянно, и тогда это ровно тот случай, которого мы избегаем. Критерий
-простой: выключили зажигание — напряжение должно пропасть.
+Take +12 V from a circuit that turns off with the ignition. The manual for a
+commercial device with the same purpose suggests the cigarette lighter — but
+**verify yours with a multimeter**: on some cars the front cigarette lighter
+is always live, which is exactly what we are avoiding. The rule is simple:
+turn the ignition off, and the voltage must disappear.
 
-Если подходящей цепи рядом нет, ставьте выключатель и не забывайте им
-пользоваться, но это заведомо хуже.
+If no suitable circuit is nearby, install a toggle switch and remember to use
+it — though that is strictly worse.
 
-### Альтернатива: засыпать по тишине на шине
+### Alternative: Sleep on Bus Silence
 
-Есть способ обойтись **постоянным плюсом** и не сажать аккумулятор — гасить
-устройство программно. Приём подсмотрен у самодельного дисплея на E90
-(см. [references.md](references.md)): его блок включается по зажиганию и
-выключается, когда шина сообщает об отсутствии ключа.
+There is a way to use **constant +12 V** without draining the battery — put
+the device to sleep in software. The idea comes from a DIY E90 display (see
+[references.md](references.md)): its unit wakes on ignition and shuts down
+when the bus reports the key is absent.
 
-Нам для этого даже не нужно декодировать состояние ключа. **PT-CAN замолкает,
-когда машина засыпает**, так что достаточно правила «нет кадров N секунд →
-спать». Не зависит ни от шины, ни от расшифровки конкретных кадров.
+We do not even need to decode key state for this. **PT-CAN goes silent when
+the car goes to sleep**, so a rule like "no frames for N seconds → sleep" is
+enough. It does not depend on the specific bus or on decoding particular
+frames.
 
-Что для этого нужно в прошивке:
+What firmware would need for this:
 
-1. Считать время с последнего принятого кадра.
-2. По превышении порога (разумно 30–60 с) погасить дисплей и светодиод, а
-   MCP2515 перевести в спящий режим — у него есть команда `sleep`.
-3. Сам ATmega328P усыпить в `SLEEP_MODE_PWR_DOWN` с пробуждением по
-   прерыванию от вывода `INT` модуля MCP2515: тот умеет будить контроллер по
-   приходу кадра.
+1. Track time since the last received frame.
+2. When the threshold is exceeded (30–60 s is reasonable), turn off the display
+   and LED, and put the MCP2515 into sleep mode — it has a `sleep` command.
+3. Put the ATmega328P into `SLEEP_MODE_PWR_DOWN` with wakeup via the interrupt
+   from the MCP2515's `INT` pin: it can wake the microcontroller when a frame
+   arrives.
 
-В таком режиме потребление падает на порядки: сам MCP2515 в сне берёт
-единицы микроампер, ATmega — тоже. Просыпается всё от первого же кадра,
-когда машину открыли и шина ожила.
+In this mode, current draw drops by orders of magnitude: the MCP2515 in sleep
+draws only a few microamps, and so does the ATmega. Everything wakes up on the
+very first frame when the car is unlocked and the bus comes alive.
 
-**В прошивке этого пока нет.** Требование питания после зажигания остаётся в
-силе; засыпание — задел, если захочется упростить проводку.
+**This is not implemented in firmware yet.** The switched-ignition requirement
+remains in force; sleep is a future option if you want simpler wiring.
 
-### Полярность CAN
+### CAN Polarity
 
-Перепутать `CANH` и `CANL` не смертельно — шина просто не поднимется, и на
-экране останется `NO CAN`. Если пара найдена верно (около 60 Ом между
-проводами при выключенном зажигании), а связи нет — поменяйте местами.
+Swapping `CANH` and `CANL` is harmless — the bus simply will not come up, and
+the screen will stay on `NO CAN`. If you found the right pair (about 60 Ω
+between the wires with the ignition off) and still have no communication —
+swap them.
 
-### Устройство передаёт в шину — один запрос в секунду
+### The Device Transmits on the Bus — One Request per Second
 
-Раньше прошивка работала в `MCP_LISTENONLY` и физически не могла отправить ни
-кадра. С появлением опроса температуры впуска режим сменён на `MCP_NORMAL`:
-раз в секунду уходит запрос `30 0A 01` на адрес `0x600` (DME). Всё остальное
-по-прежнему читается из широковещания пассивно.
+Previously the firmware ran in `MCP_LISTENONLY` mode and physically could not
+transmit a single frame. With the addition of intake air temperature polling,
+the mode was switched to `MCP_NORMAL`: once per second it sends request
+`30 0A 01` to address `0x600` (DME). Everything else is still read passively
+from broadcast traffic.
 
-Подробности и обоснование — в [diag-jobs.md](diag-jobs.md).
+Details and rationale are in [diag-jobs.md](diag-jobs.md).

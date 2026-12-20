@@ -5,20 +5,20 @@ Converts ASCII art / pixel maps to:
   1. C byte arrays (1 bit per pixel) for Fujitsu MB90F395HA ROM.
   2. Pure 1-bit Canvas pixel-drawing matrices for 1:1 hardware emulator.
 
-ВАЖНО: это РЕКОНСТРУКЦИЯ по референсным фото реального щитка с кастомной
-прошивкой Bimmerbit (не экстракция из ПЗУ оригинальной прошивки BMW -- тот
-знакогенератор ещё не найден дизассемблером). Единственный источник истины
-для actually используемых в проекте иконок -- JS-копии в
-tools/ui_simulator/index.html (ICON_OIL/ICON_COOLANT/ICON_PUMP); этот файл
-не синхронизируется с ними автоматически, обновляйте оба места вручную при
-правках.
+IMPORTANT: these are RECONSTRUCTIONS based on reference photos of a real
+cluster running custom Bimmerbit firmware (not extracted from the original BMW
+firmware ROM -- that font/bitmap generator has not yet been located with a
+disassembler). The single source of truth for the icons actually used in the
+project is the JS copies in tools/ui_simulator/index.html
+(ICON_OIL/ICON_COOLANT/ICON_PUMP); this file is not automatically synchronized
+with them, so update both places manually when making changes.
 """
 
-# 1. Иконка температуры масла (9x9) -- перерисована по фото реального щитка
-# (вертикальный штрих-стрелка над пунктирной волной), см. тот же массив
-# в tools/ui_simulator/index.html::ICON_OIL. Прежняя версия (22x10,
-# "канистра с ручкой и каплей") была собственной выдумкой без опоры на
-# фото и выглядела нечитаемым пятном на реальном экране.
+# 1. Oil temperature icon (9x9) -- redrawn from a photo of a real cluster
+# (vertical stem arrow above a dotted wave); see the same array in
+# tools/ui_simulator/index.html::ICON_OIL. The previous version (22x10,
+# "oil can with handle and drop") was improvised without photo reference
+# and looked like an unreadable blob on the real screen.
 OIL_ICON_9x9 = [
     "....#....",
     "....#....",
@@ -31,8 +31,8 @@ OIL_ICON_9x9 = [
     "........."
 ]
 
-# 2. Иконка температуры ОЖ (термометр, 5x9) -- упрощена по тому же фото,
-# см. tools/ui_simulator/index.html::ICON_COOLANT.
+# 2. Coolant temperature icon (thermometer, 5x9) -- simplified from the same photo,
+# see tools/ui_simulator/index.html::ICON_COOLANT.
 COOLANT_ICON_5x9 = [
     "..#..",
     ".###.",

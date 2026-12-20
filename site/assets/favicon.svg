@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" shape-rendering="crispEdges">
-<!-- Фавикон сайта: не стоковая иконка, а реальная "рамка передачи" щитка --
-     тот самый квадратик вокруг буквы D, который рисует прошивка DKOML2
-     (см. docs/research/ANALYSIS_NOTES.md, раздел про 0xFDBE94/0xFDBED7),
-     и тот же битмап-шрифт 5x7, что в tools/ui_simulator/index.html::FONT5x7. -->
+<!-- Site favicon: not a stock icon, but the cluster's actual "gear box" —
+     the little square around the letter D drawn by the DKOML2 firmware
+     (see docs/research/ANALYSIS_NOTES.md, section on 0xFDBE94/0xFDBED7),
+     using the same 5x7 bitmap font as tools/ui_simulator/index.html::FONT5x7. -->
 <rect width="36" height="36" fill="#0b0a08"/>
 <rect x="3" y="3" width="30" height="30" fill="none" stroke="#ff5e1a" stroke-width="3"/>
 <rect x="10.5" y="7.5" width="3" height="3" fill="#ff5e1a"/>

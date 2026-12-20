@@ -8,10 +8,10 @@ void Obd::reset() {
 
 void Obd::build_request(uint8_t pid, uint8_t* out) {
   if (out == nullptr) return;
-  out[0] = 0x02;  // длина полезной части: режим + PID
+  out[0] = 0x02;  // payload length: mode + PID
   out[1] = obd::MODE_CURRENT;
   out[2] = pid;
-  // Хвост принято забивать 0x55 либо нулями; на приём это не влияет.
+  // Trailing bytes are conventionally padded with 0x55 or zeros; reception is unaffected.
   for (uint8_t i = 3; i < 8; ++i) out[i] = 0x55;
 }
 
@@ -22,7 +22,7 @@ bool Obd::have_map(uint8_t block) const {
 bool Obd::any_map() const { return map_seen_ != 0; }
 
 bool Obd::supported(uint8_t pid) const {
-  if (!any_map()) return true;  // ещё не спросили — считаем, что есть
+  if (!any_map()) return true;  // not queried yet — assume supported
   if (pid == 0 || pid > 0x60) return false;
 
   uint8_t block;
@@ -39,13 +39,13 @@ bool Obd::supported(uint8_t pid) const {
   }
   if (!have_map(block)) return false;
 
-  // В маске старший бит байта A соответствует первому PID блока.
+  // In the bitmap, the MSB of byte A corresponds to the first PID of the block.
   const uint8_t idx = pid - base;  // 1..32
   return (sup_[block] >> (32 - idx)) & 1u;
 }
 
 uint16_t Obd::fuel_liters_x10() const {
-  // pct_x10 (0..1000) -> десятые доли литра.
+  // pct_x10 (0..1000) -> tenths of a liter.
   return static_cast<uint16_t>(
       (static_cast<uint32_t>(d_.fuel_pct_x10) * obd::TANK_LITERS) / 100u);
 }
@@ -56,8 +56,8 @@ bool Obd::apply(uint32_t id, const uint8_t* d, uint8_t len, uint32_t now_ms) {
   if (len < 3) return false;
 
   const uint8_t pci = d[0];
-  // Старший ниббл PCI: 0 — однокадровое сообщение. Многокадровые (0x1x)
-  // нам сейчас не нужны, стандартные PID в один кадр укладываются.
+  // High nibble of PCI: 0 = single frame. Multi-frame responses (0x1x)
+  // are not needed here; standard PIDs fit in a single frame.
   if ((pci & 0xF0) != 0x00) return false;
 
   const uint8_t nbytes = pci & 0x0F;
@@ -66,7 +66,7 @@ bool Obd::apply(uint32_t id, const uint8_t* d, uint8_t len, uint32_t now_ms) {
   if (d[1] != obd::POSITIVE_RESP) return false;
 
   const uint8_t pid = d[2];
-  const uint8_t plen = nbytes - 2;  // байт полезных данных
+  const uint8_t plen = nbytes - 2;  // payload data bytes
   const uint8_t* p = d + 3;
 
   switch (pid) {
@@ -109,7 +109,7 @@ bool Obd::apply(uint32_t id, const uint8_t* d, uint8_t len, uint32_t now_ms) {
 
     case obd::PID_FUEL_PCT:
       if (plen < 1) return false;
-      // A*100/255 процентов; храним десятые доли, отсюда 1000.
+      // A*100/255 percent; stored in tenths, hence 1000.
       d_.fuel_pct_x10 =
           static_cast<uint16_t>((static_cast<uint32_t>(p[0]) * 1000u) / 255u);
       d_.fuel_ms = now_ms;

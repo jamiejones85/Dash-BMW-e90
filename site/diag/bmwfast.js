@@ -1,7 +1,7 @@
-// Телеграммы BMW-FAST для кабеля K+DCAN в режиме D-CAN.
-// Кабель сам делает ISO-TP по CAN; хост шлёт по COM-порту (115200 8N1) ту же
-// телеграмму, что и на K-линии: [0x80|len] [TGT] [SRC] [data…] [sum8].
-// Источник формата: docs/D-CAN_TRANSPORT_RESEARCH.md §1.2.
+// BMW-FAST telegrams for a K+DCAN cable in D-CAN mode.
+// The cable handles ISO-TP over CAN itself; the host sends the same telegram
+// over the serial port (115200 8N1) as on the K-line: [0x80|len] [TGT] [SRC] [data…] [sum8].
+// Format source: docs/D-CAN_TRANSPORT_RESEARCH.md §1.2.
 (function (root) {
   'use strict';
 
@@ -26,9 +26,9 @@
     return out;
   }
 
-  // Ищет первую полную телеграмму в buf. Возвращает
-  // { need } — данных пока мало; { error } — мусор/сумма не сошлась;
-  // { tel: {target, source, data, raw}, size } — готово.
+  // Finds the first complete telegram in buf. Returns
+  // { need } — not enough data yet; { error } — garbage / checksum mismatch;
+  // { tel: {target, source, data, raw}, size } — ready.
   function parseTelegram(buf) {
     if (buf.length < 4) return { need: true };
     var fmt = buf[0];
@@ -48,8 +48,8 @@
   function hexStr(bytes) { return Array.prototype.map.call(bytes, hex).join(' '); }
   function bcd(bytes) { return Array.prototype.map.call(bytes, hex).join(''); }
 
-  // Разбор ответа IDENT ($1A $80) — смещения и преобразования взяты из байткода
-  // джоба IDENT в KOMB87.prg (SP-Daten 69). Отсчёт от байта сервиса 0x5A.
+  // Decodes the IDENT ($1A $80) response — offsets and conversions are taken
+  // from the IDENT job bytecode in KOMB87.prg (SP-Daten 69), counted from service byte 0x5A.
   function decodeIdent(d) {
     if (d[0] === 0x7F) return { negative: true, service: d[1], nrc: d[2] };
     if (d[0] !== 0x5A || d[1] !== 0x80) return { unexpected: true };

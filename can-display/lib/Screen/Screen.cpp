@@ -1,22 +1,22 @@
 #include "Screen.h"
 
-// Раскладка под жёлто-синюю матрицу SSD1306. Деление цветов физическое:
-// строки 0..15 всегда жёлтые, 16..63 синие, границу не подвинуть.
-// Жёлтая полоса — статус, все данные целиком ниже неё.
+// Layout for a yellow-blue SSD1306 panel. The color split is physical:
+// rows 0..15 are always yellow and 16..63 are blue — the boundary cannot move.
+// Yellow strip is the status bar; all data sits completely below it.
 static const uint8_t Y_BAR = 11;
 static const uint8_t SCREEN_W = 128;
-static const uint8_t CHAR_W = 6;  // шрифт 6x12 моноширинный
+static const uint8_t CHAR_W = 6;  // 6x12 monospace font
 static const uint8_t COL_L = 0, COL_R = 66;
 static const uint8_t VAL_DX = 30;
 static const uint8_t R1 = 27, R2 = 38, R3 = 49, R4 = 60;
 
-// Отступ от правого края: без него статус упирается в самую кромку
-// матрицы и читается как обрезанный.
+// Padding from the right edge: without it, the status text butts right up
+// against the panel bezel and looks clipped.
 static const uint8_t RIGHT_PAD = 2;
 
 static const char* const DASHES = "---";
 
-// Форматирование без sprintf: на AVR он тянет около полутора килобайт.
+// Formatting without sprintf: on AVR it pulls in about 1.5 KB.
 
 static uint8_t put_uint(char* out, uint16_t v) {
   char tmp[6];
@@ -40,7 +40,7 @@ static void fmt_int(char* out, int16_t v, char suffix) {
   out[n] = '\0';
 }
 
-// Десятые доли: 145 -> "14.5". Так обходимся без плавающей точки.
+// Tenths: 145 -> "14.5". Avoids pulling in floating point.
 static void fmt_dec1(char* out, uint16_t x10, char suffix) {
   uint8_t n = put_uint(out, static_cast<uint16_t>(x10 / 10));
   out[n++] = '.';
@@ -73,14 +73,15 @@ static void draw_temp(u8g2_t* u, uint8_t x, uint8_t y, const char* label,
 }
 
 static void draw_status_bar(u8g2_t* u, const ScreenData& d) {
-  // Слева — что за экран. На обзорном писать нечего, там и так всё подписано.
+  // Left side — which screen is active. On the overview there is nothing
+  // specific to name since everything is already labeled.
   switch (d.screen) {
     case ScreenId::Coolant: u8g2_DrawStr(u, 0, Y_BAR, "COOLANT"); break;
     case ScreenId::Voltage: u8g2_DrawStr(u, 0, Y_BAR, "BATTERY"); break;
     default:                u8g2_DrawStr(u, 0, Y_BAR, "E90");     break;
   }
 
-  // Правый край жёлтой полосы — самое заметное место, отдано тревогам.
+  // Right edge of the yellow strip — most visible spot, reserved for alerts.
   if (d.alert == Alert::CoolantHot) {
     draw_right(u, "HOT!", Y_BAR);
   } else if (d.alert == Alert::AtfHot) {
@@ -90,8 +91,8 @@ static void draw_status_bar(u8g2_t* u, const ScreenData& d) {
   }
 }
 
-// Раздельные баки: у E90 седловидный бак с двумя датчиками. На PT-CAN их
-// пока не нашли, кадр 0x349 живёт на K-CAN.
+// Split tanks: the E90 uses a saddle tank with two sensors. They haven't been
+// found on PT-CAN yet; frame 0x349 lives on K-CAN.
 static void draw_tanks(u8g2_t* u, const ScreenData& d) {
   char buf[24];
   uint8_t n = 0;
@@ -115,19 +116,19 @@ static void draw_tanks(u8g2_t* u, const ScreenData& d) {
   u8g2_DrawStr(u, COL_L, R4, buf);
 }
 
-// Иконка термометра рисуется примитивами, а не шрифтом: отдельный
-// графический шрифт стоил бы сотни байт флеша ради одного символа.
+// Thermometer icon drawn with primitives rather than a font: a separate
+// symbol font would cost hundreds of bytes of flash for a single glyph.
 static void draw_thermo(u8g2_t* u, uint8_t x, uint8_t y) {
-  u8g2_DrawDisc(u, x + 6, y + 26, 6, U8G2_DRAW_ALL);   // колба
-  u8g2_DrawBox(u, x + 4, y + 4, 5, 20);                // столбик
-  u8g2_DrawDisc(u, x + 6, y + 4, 2, U8G2_DRAW_ALL);    // скруглённый верх
-  for (uint8_t i = 0; i < 3; ++i)                      // насечки шкалы
+  u8g2_DrawDisc(u, x + 6, y + 26, 6, U8G2_DRAW_ALL);   // bulb
+  u8g2_DrawBox(u, x + 4, y + 4, 5, 20);                // stem
+  u8g2_DrawDisc(u, x + 6, y + 4, 2, U8G2_DRAW_ALL);    // rounded top
+  for (uint8_t i = 0; i < 3; ++i)                      // scale ticks
     u8g2_DrawHLine(u, x + 10, y + 8 + i * 5, 3);
 }
 
-// Крупное значение: целая часть большим шрифтом, дробная и единица —
-// мелким. Так обходим подвох наборов logisoso*_tn: там только цифры,
-// и точки с минусом может не оказаться.
+// Large value: integer part in a big font, fractional part and unit in a small
+// font. This avoids a pitfall of logisoso*_tn subsets: they contain digits only
+// and may lack a dot or minus sign.
 static void draw_big_value(u8g2_t* u, uint8_t x, int16_t whole,
                            const char* tail, bool ok) {
   char buf[8];
@@ -139,7 +140,7 @@ static void draw_big_value(u8g2_t* u, uint8_t x, int16_t whole,
 
   uint8_t n = 0;
   if (whole < 0) {
-    // Минус большим шрифтом не нарисовать, рисуем чертой вручную.
+    // Minus cannot be drawn with the large font, so draw a bar manually.
     u8g2_DrawBox(u, x, 36, 10, 3);
     x += 14;
     whole = static_cast<int16_t>(-whole);
@@ -149,8 +150,8 @@ static void draw_big_value(u8g2_t* u, uint8_t x, int16_t whole,
 
   u8g2_SetFont(u, u8g2_font_logisoso28_tn);
   u8g2_DrawStr(u, x, 56, buf);
-  // Ширину берём у самого шрифта: прикидка «столько-то пикселей на цифру»
-  // врёт, потому что у единицы и восьмёрки разный вынос.
+  // Query width from the font itself: estimating "N pixels per digit" is
+  // inaccurate because 1 and 8 have different advance widths.
   const uint8_t w = u8g2_GetStrWidth(u, buf);
 
   u8g2_SetFont(u, u8g2_font_6x12_tr);
@@ -170,7 +171,7 @@ static void draw_learn(u8g2_t* u, const ScreenData& d) {
         const uint8_t n = put_uint(buf, d.learn_secs);
         buf[n] = 0;
         u8g2_SetFont(u, u8g2_font_logisoso20_tn);
-        // Прижимаем к правому краю по фактической ширине.
+        // Right-align using the actual rendered width.
         const uint8_t w = u8g2_GetStrWidth(u, buf);
         u8g2_DrawStr(u, SCREEN_W - RIGHT_PAD - w, 62, buf);
       }
@@ -228,7 +229,7 @@ static void draw_coolant(u8g2_t* u, const ScreenData& d) {
 }
 
 static void draw_voltage(u8g2_t* u, const ScreenData& d) {
-  // Целые вольты крупно, десятые доли и буква V — мелким.
+  // Whole volts in large font, tenths and 'V' in small font.
   char tail[6];
   if (d.volts_ok) {
     const uint16_t x10 = d.volts_mv / 100;

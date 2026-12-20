@@ -36,7 +36,7 @@ def test_check_mode_fails_when_copy_is_stale(tmp_path, monkeypatch):
     rc = sync_emulator.main()
 
     assert rc == 1
-    assert out.read_text(encoding="utf-8") == "old content"  # не перезаписан
+    assert out.read_text(encoding="utf-8") == "old content"  # not overwritten
 
 
 def test_check_mode_passes_when_in_sync(tmp_path, monkeypatch):
@@ -52,8 +52,8 @@ def test_check_mode_passes_when_in_sync(tmp_path, monkeypatch):
 
 
 def test_real_repo_files_are_in_sync():
-    # Регрессия: напоминает запустить `python3 tools/site/sync_emulator.py`
-    # после правок в tools/ui_simulator/index.html.
+    # Regression: reminder to run `python3 tools/site/sync_emulator.py`
+    # after editing tools/ui_simulator/index.html.
     assert sync_emulator.SRC.exists()
-    assert sync_emulator.OUT.exists(), "site/emulator/simulator.html отсутствует"
+    assert sync_emulator.OUT.exists(), "site/emulator/simulator.html is missing"
     assert sync_emulator.SRC.read_text(encoding="utf-8") == sync_emulator.OUT.read_text(encoding="utf-8")

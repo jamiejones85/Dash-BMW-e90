@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Генерирует схемы подключения USB-UART к MB90F395HA для сайта.
+"""Generates USB-UART wiring diagrams for the MB90F395HA for the site.
 
-Две картинки (вариант A — UART0, вариант B — UART4), подписи на английском
-техническом языке, чтобы одна картинка подходила обеим языковым версиям
-сайта. Координаты считаются по сетке строк — провода всегда горизонтальные и
-не пересекаются, подписи не наезжают друг на друга.
+Two images (Variant A — UART0, Variant B — UART4), labeled in technical
+English so a single image works for both language versions of the site.
+Coordinates are computed on a row grid — wires are always horizontal and
+never cross, and labels never overlap.
 
 Usage:
-    python3 tools/site/gen_uart_svg.py           # записать site/assets/img/uart-wiring-{a,b}.svg
-    python3 tools/site/gen_uart_svg.py --check   # код 1, если картинки устарели
+    python3 tools/site/gen_uart_svg.py           # write site/assets/img/uart-wiring-{a,b}.svg
+    python3 tools/site/gen_uart_svg.py --check   # exit code 1 if images are stale
 """
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def line(x1, y1, x2, y2, stroke, w=2.5, dash=None):
 
 
 def gnd_symbol(x, y):
-    """Значок земли: провод уже подходит в точку (x, y) сверху/сбоку."""
+    """Ground symbol: the wire already connects to (x, y) from above/the side."""
     return "".join([
         line(x, y, x, y + 8, GNDC, 2),
         line(x - 11, y + 8, x + 11, y + 8, GNDC, 2),
@@ -92,7 +92,7 @@ def gnd_symbol(x, y):
 
 
 def arrow(x, y, direction, color):
-    """Треугольник посередине провода, direction: +1 вправо, -1 влево."""
+    """Triangle in the middle of a wire, direction: +1 right, -1 left."""
     s = 7 * direction
     return (f'<polygon points="{x - s},{y - 6} {x + s},{y} {x - s},{y + 6}" '
             f'fill="{color}"/>')
@@ -106,7 +106,7 @@ def pill(x0, y, label, color):
 
 
 def mode_row(y, kind):
-    """Элемент слева от вывода МК; провод всегда горизонтален и короток."""
+    """Element to the left of an MCU pin; the wire is always horizontal and short."""
     out = []
     pad = MCU_X0
     if kind == "5v":
@@ -154,7 +154,7 @@ def render(key: str) -> str:
          f'<rect width="{W}" height="{H}" rx="14" fill="{BG}"/>',
          text(40, 40, v["title"], 17, ACCENT, weight="bold")]
 
-    # МК
+    # MCU
     p.append(f'<rect x="{MCU_X0}" y="{mcu_top}" width="{MCU_X1 - MCU_X0}" '
              f'height="{mcu_bot - mcu_top}" rx="10" fill="{PANEL}" '
              f'stroke="{BORDER}" stroke-width="2"/>')
@@ -167,7 +167,7 @@ def render(key: str) -> str:
         p.append(text(MCU_X0 + 22, y + 1, f"{num:>3}", 14, ACCENT, weight="bold"))
         p.append(text(MCU_X0 + 62, y + 1, name, 14, TEXT, weight="bold"))
 
-    # Переходник
+    # Adapter
     ad_top, ad_bot = ROW0 - 50, uart_rows[-1] + 80
     p.append(f'<rect x="{ADAPTER_X0}" y="{ad_top}" width="{ADAPTER_X1 - ADAPTER_X0}" '
              f'height="{ad_bot - ad_top}" rx="10" fill="{PANEL}" '
@@ -194,7 +194,7 @@ def render(key: str) -> str:
         p.append(mode_row(y, kind))
         pin(y, num, name, color)
 
-    # Питание платы — отдельно, без проводов к переходнику
+    # Board power — separate, with no wires to the adapter
     bx0, by0 = ADAPTER_X0, mode_rows[1] - 10
     p.append(f'<rect x="{bx0}" y="{by0}" width="290" height="132" rx="10" '
              f'fill="none" stroke="{BORDER}" stroke-width="2" stroke-dasharray="6 5"/>')
@@ -219,11 +219,11 @@ def main() -> int:
         content = render(key)
         if args.check:
             if not out.exists() or out.read_text(encoding="utf-8") != content:
-                print(f"{out} устарел -- запустите без --check", file=sys.stderr)
+                print(f"{out} is out of date -- run without --check", file=sys.stderr)
                 stale = True
         else:
             out.write_text(content, encoding="utf-8")
-            print(f"записано {out}")
+            print(f"wrote {out}")
     return 1 if stale else 0
 
 

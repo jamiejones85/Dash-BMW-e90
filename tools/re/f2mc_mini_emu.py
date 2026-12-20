@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Минимальный интерпретатор F2MC-16LX -- НЕ полный эмулятор процессора.
+"""Minimal F2MC-16LX interpreter -- NOT a full CPU emulator.
 
-Покрывает только опкоды, реально встречающиеся в патчах этого проекта
-(сейчас -- обработчик температуры ОЖ, см. docs/research/HANDOFF.md).
-Семантика каждой инструкции взята из data/languages/F2MC.slaspec
-(локальный клон Ghidra-спецификации, см. tools/F2MC-16LX/ в соседней
-папке "прошивки приборок") и перепроверена вручную. Цель -- не
-дизассемблировать прошивку (это делает f2mc_disasm.py), а ИСПОЛНИТЬ
-небольшой написанный вручную фрагмент байт-кода и показать, что он
-даёт ожидаемое состояние памяти/регистров, прежде чем прошивать его
-в реальный чип. Если инструкция встретилась, а эмулятор её не знает --
-он останавливается с явной ошибкой, а не угадывает поведение.
+Covers only the opcodes that actually appear in this project's patches
+(currently -- the coolant temperature handler, see docs/research/HANDOFF.md).
+Each instruction's semantics are taken from data/languages/F2MC.slaspec
+(local clone of the Ghidra specification, see tools/F2MC-16LX/ in the sibling
+folder "прошивки приборок") and double-checked by hand. The goal is not to
+disassemble firmware (f2mc_disasm.py does that), but to EXECUTE a small
+hand-written bytecode fragment and verify it produces the expected memory and
+register state before flashing it onto a real chip. If the emulator encounters
+an instruction it does not know, it stops with an explicit error instead of
+guessing the behavior.
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ class Flags:
 
 
 class CPU:
-    """Регистровая модель: AL/AH (16-бит каждый, вместе -- 32-битный A для
-    MULUW/DIVUW), RW0-RW7 (16-бит), плоская память как dict {адрес: байт}."""
+    """Register model: AL/AH (16-bit each, combined as 32-bit A for
+    MULUW/DIVUW), RW0-RW7 (16-bit), flat memory as dict {addr: byte}."""
 
     def __init__(self, mem: dict[int, int] | None = None) -> None:
         self.AL = 0
@@ -38,9 +38,9 @@ class CPU:
         self.trace: list[str] = []
         self.halted = False
 
-    # ---- память: читаем/пишем явно, без скрытого угадывания ----
+    # ---- memory: explicit reads/writes, no silent guessing ----
     def mb(self, addr: int) -> int:
-        return self.mem.get(addr & 0xFFFFFF, 0xFF)  # 0xFF = типичное "стёрто"
+        return self.mem.get(addr & 0xFFFFFF, 0xFF)  # 0xFF = typical erased flash
 
     def mw(self, addr: int) -> int:
         return self.mb(addr) | (self.mb(addr + 1) << 8)
@@ -53,7 +53,7 @@ class CPU:
         self.set_mb(addr + 1, (val >> 8) & 0xFF)
 
     def A(self) -> int:
-        return (self.AH << 16) | self.AL  # для MULUW -- "A" как 32-битный
+        return (self.AH << 16) | self.AL  # for MULUW -- "A" as 32-bit
 
     def zset(self, v: int, width: int = 16) -> None:
         self.flags.Z = 1 if (v & ((1 << width) - 1)) == 0 else 0
@@ -70,18 +70,18 @@ class CPU:
     def step(self, code: bytes, base: int) -> None:
         off = self.pc - base
         if off < 0 or off >= len(code):
-            raise RuntimeError(f"PC 0x{self.pc:06X} вне диапазона загруженного кода")
+            raise RuntimeError(f"PC 0x{self.pc:06X} is outside the loaded code range")
         op = code[off]
         start_pc = self.pc
         self.pc += 1
 
-        if op == 0x6C:  # BBC/BBS addr16:bit, rel -- нужен только BBC (op1=4, mode=3)
+        if op == 0x6C:  # BBC/BBS addr16:bit, rel -- only BBC (op1=4, mode=3) is needed
             b2 = code[off + 1]
             op1 = (b2 >> 5) & 7
             mode = (b2 >> 3) & 3
             bit = b2 & 7
             if mode != 3:
-                raise NotImplementedError("0x6C: только addr16-режим (mode=3) реализован")
+                raise NotImplementedError("0x6C: only addr16 mode (mode=3) is implemented")
             addr = code[off + 2] | (code[off + 3] << 8)
             self.pc = start_pc + 5
             val = self.mb(addr)
@@ -89,15 +89,15 @@ class CPU:
             rel = code[off + 4]
             rel = rel - 256 if rel >= 128 else rel
             target = base + ((self.pc - base + rel) & 0xFFFF)
-            if op1 == 4:  # BBC: переход, если бит ОЧИЩЕН
+            if op1 == 4:  # BBC: branch if bit is CLEAR
                 taken = bitval == 0
-            elif op1 == 5:  # BBS: переход, если бит УСТАНОВЛЕН
+            elif op1 == 5:  # BBS: branch if bit is SET
                 taken = bitval == 1
             else:
-                raise NotImplementedError(f"0x6C op1={op1} не реализован")
+                raise NotImplementedError(f"0x6C op1={op1} is not implemented")
             self.trace.append(
                 f"{start_pc:06X}: {'BBC' if op1==4 else 'BBS'} [{addr:04X}]:{bit} "
-                f"(bit={bitval}) -> {'переход' if taken else 'не переходим'}"
+                f"(bit={bitval}) -> {'taken' if taken else 'not taken'}"
             )
             if taken:
                 self.pc = target
@@ -119,7 +119,7 @@ class CPU:
             taken = (self.AL & 0xFF) != imm8
             self.trace.append(
                 f"{start_pc:06X}: CBNE A,0x{imm8:02X} (A=0x{self.AL:02X}) -> "
-                f"{'переход' if taken else 'не переходим'}"
+                f"{'taken' if taken else 'not taken'}"
             )
             if taken:
                 self.pc = target
@@ -132,7 +132,7 @@ class CPU:
             self.nset(self.AL)
             self.trace.append(f"{start_pc:06X}: MOVW A,0x{imm16:04X}")
 
-        elif op == 0x39:  # SUBW A, imm16  (AL = AL - imm16, по спецификации)
+        elif op == 0x39:  # SUBW A, imm16  (AL = AL - imm16, per spec)
             imm16 = code[off + 1] | (code[off + 2] << 8)
             self.pc = start_pc + 3
             res = (self.AL - imm16) & 0xFFFF
@@ -151,7 +151,7 @@ class CPU:
             self.zset(self.AL)
             self.trace.append(f"{start_pc:06X}: MOVN A,#{imm} -> AH=0x{self.AH:04X} AL=0x{self.AL:04X}")
 
-        elif op == 0x2F:  # MULUW A  (32-битный A = zext(AH) * zext(AL))
+        elif op == 0x2F:  # MULUW A  (32-bit A = zext(AH) * zext(AL))
             self.pc = start_pc + 1
             prod = (self.AH & 0xFFFF) * (self.AL & 0xFFFF)
             self.AH = (prod >> 16) & 0xFFFF
@@ -181,19 +181,19 @@ class CPU:
             self.pc = start_pc + 4
             self.trace.append(f"{start_pc:06X}: JMPP 0x{addr:06X}")
             self.pc = addr
-            self.halted = True  # выходим из загруженного фрагмента -- дальше не наш код
+            self.halted = True  # leaving the loaded fragment -- beyond is not our code
 
         else:
             raise NotImplementedError(
-                f"Опкод 0x{op:02X} по адресу 0x{start_pc:06X} не реализован в мини-эмуляторе"
+                f"Opcode 0x{op:02X} at address 0x{start_pc:06X} is not implemented in the mini-emulator"
             )
 
 
 def frame_slot(rw3: int, d8: int) -> int:
-    """Адрес `@RW3+d8` -- d8 ЗНАКОВЫЙ (F2MC.slaspec: `d8 = (0,7) signed;`).
-    0xFE/0xFC и т.п. -- это -2/-4, а не +254/+252. Перепутать легко (сам
-    так ошибся при первой версии проверочного кода ниже) -- отдельная
-    функция, чтобы впредь эта арифметика не дублировалась и не плыла."""
+    """Address `@RW3+d8` -- d8 is SIGNED (F2MC.slaspec: `d8 = (0,7) signed;`).
+    0xFE/0xFC etc. are -2/-4, not +254/+252. Easy to mix up (I made that
+    exact mistake in the first draft of the check code below) -- kept as a
+    separate function so this arithmetic is not duplicated or allowed to drift."""
     d8s = d8 - 256 if d8 >= 128 else d8
     return (rw3 + d8s) & 0xFFFFFF
 
@@ -205,7 +205,7 @@ def run(code: bytes, base: int, cpu: CPU, max_steps: int = 200) -> CPU:
         cpu.step(code, base)
         steps += 1
     if steps >= max_steps:
-        raise RuntimeError("превышен лимит шагов -- похоже на бесконечный цикл")
+        raise RuntimeError("step limit exceeded -- looks like an infinite loop")
     return cpu
 
 
@@ -230,10 +230,10 @@ HANDLER_BASE = 0xFB9FF0
 
 def make_cpu(raw_temp: int | None, valid: bool) -> CPU:
     cpu = CPU()
-    cpu.RW[3] = 0x2000  # произвольная "рамка" -- в реальности адрес стека,
-                         # для теста важны только смещения от неё
+    cpu.RW[3] = 0x2000  # arbitrary frame base -- in reality a stack address;
+                        # only offsets from it matter for the test
     cpu.set_mb(0x413A, raw_temp if raw_temp is not None else 0xFF)
-    # [0x28B9] бит 0 = флаг валидности
+    # [0x28B9] bit 0 = validity flag
     cur = cpu.mb(0x28B9)
     cpu.set_mb(0x28B9, (cur | 1) if valid else (cur & ~1))
     return cpu
@@ -242,10 +242,10 @@ def make_cpu(raw_temp: int | None, valid: bool) -> CPU:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--raw", type=lambda x: int(x, 0), default=0x74,
-                     help="сырой байт [0x413A] (по умолчанию 0x74=116 -> 68°C)")
+                     help="raw byte [0x413A] (default 0x74=116 -> 68°C)")
     ap.add_argument("--invalid", action="store_true",
-                     help="смоделировать 'нет данных' (флаг валидности = 0)")
-    ap.add_argument("--quiet", action="store_true", help="не печатать трассировку")
+                     help="simulate 'no data' (validity flag = 0)")
+    ap.add_argument("--quiet", action="store_true", help="do not print execution trace")
     args = ap.parse_args()
 
     cpu = make_cpu(args.raw, valid=not args.invalid)
@@ -258,23 +258,23 @@ def main() -> int:
 
     result_val = cpu.mw(frame_slot(cpu.RW[3], 0xFE))
     result_dec_flag = cpu.mw(frame_slot(cpu.RW[3], 0xFC))
-    print(f"Итог: mem[@RW3+0xFE] = 0x{result_val:04X} ({result_val if result_val < 0x8000 else result_val-0x10000})")
-    print(f"      mem[@RW3+0xFC] = 0x{result_dec_flag:04X} (2 = точка подавлена)")
-    print(f"      PC после выхода из фрагмента = 0x{cpu.pc:06X} "
-          f"({'верно, = 0xFE99A5' if cpu.pc == 0xFE99A5 else 'ОШИБКА, ожидался 0xFE99A5'})")
+    print(f"Result: mem[@RW3+0xFE] = 0x{result_val:04X} ({result_val if result_val < 0x8000 else result_val-0x10000})")
+    print(f"        mem[@RW3+0xFC] = 0x{result_dec_flag:04X} (2 = decimal point suppressed)")
+    print(f"        PC after exiting fragment = 0x{cpu.pc:06X} "
+          f"({'ok, = 0xFE99A5' if cpu.pc == 0xFE99A5 else 'ERROR, expected 0xFE99A5'})")
 
     if args.invalid or args.raw == 0xFF:
-        # 0xFF -- это тоже "нет данных" (сигнал CAN не пришёл), даже если
-        # флаг валидности не сброшен отдельно -- обработчик проверяет оба
-        # условия (BBC по флагу, затем CBNE по 0xFF).
+        # 0xFF also means "no data" (CAN signal not received), even if the
+        # validity flag is not cleared separately -- the handler checks both
+        # conditions (BBC on flag, then CBNE against 0xFF).
         ok = result_val == 0xFFFE
-        print(f"Проверка 'нет данных': {'OK' if ok else 'ОШИБКА'} (ожидалось 0xFFFE)")
+        print(f"Check 'no data': {'OK' if ok else 'ERROR'} (expected 0xFFFE)")
     else:
         expected_c = args.raw - 48
         expected_stored = (expected_c * 10) & 0xFFFF
         ok = result_val == expected_stored
-        print(f"Проверка: raw=0x{args.raw:02X}={args.raw} -> {expected_c}°C x10 = {expected_stored} "
-              f"({'OK' if ok else 'ОШИБКА'})")
+        print(f"Check: raw=0x{args.raw:02X}={args.raw} -> {expected_c}°C x10 = {expected_stored} "
+              f"({'OK' if ok else 'ERROR'})")
     return 0 if ok and result_dec_flag == 2 and cpu.pc == 0xFE99A5 else 1
 
 

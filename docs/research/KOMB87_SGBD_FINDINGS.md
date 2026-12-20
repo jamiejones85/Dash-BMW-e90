@@ -1,26 +1,26 @@
-# `komb87.prg`: что удалось извлечь
+# `komb87.prg`: What We Extracted
 
-Результат разбора SGBD приборки KOMBI (KOMB87) из присланных файлов.
-Все данные — воспроизводимые: команды приведены в конце каждого раздела.
+Results of analyzing the KOMBI instrument cluster SGBD (`KOMB87`) from the supplied files.
+All data is reproducible: the commands are listed at the end of each section.
 
 ---
 
-## 1. Какие файлы получены
+## 1. Files Received
 
-| Путь | Дата | Размер | MD5 | Версия |
+| Path | Date | Size | MD5 | Version |
 |---|---|---|---|---|
-| `/Volumes/Новый том/BMW SP-Daten 69.0/E89/ecu/KOMB87.prg` | 13.10.2021 | 1 282 130 | `3356dc76…` | **основная** |
-| `/Volumes/Новый том 1/BMW/Rheingold/Ecu/komb87.prg` | 12.05.2020 | 1 282 130 | `3356dc76…` | **идентична** |
-| `/Volumes/Новый том/BMW Standard Tools/EDIABAS/ECU_20241128_215934/KOMB87.prg` | 13.11.2019 | 829 559 | `b4bdee82…` | отдельная |
-| `/Volumes/Новый том/BimmerGeeks Standard Tools/EDIABAS/ECU/KOMB87.prg` | 07.09.2016 | 821 780 | `8011056f…` | отдельная |
+| `/Volumes/Новый том/BMW SP-Daten 69.0/E89/ecu/KOMB87.prg` | 13.10.2021 | 1 282 130 | `3356dc76…` | **primary** |
+| `/Volumes/Новый том 1/BMW/Rheingold/Ecu/komb87.prg` | 12.05.2020 | 1 282 130 | `3356dc76…` | **identical** |
+| `/Volumes/Новый том/BMW Standard Tools/EDIABAS/ECU_20241128_215934/KOMB87.prg` | 13.11.2019 | 829 559 | `b4bdee82…` | separate |
+| `/Volumes/Новый том/BimmerGeeks Standard Tools/EDIABAS/ECU/KOMB87.prg` | 07.09.2016 | 821 780 | `8011056f…` | separate |
 
-Итого **три различные версии**. Копии заведены в
-`прошивки приборок/SGBD/` с говорящими именами; дизассемблированные джобы —
-в `прошивки приборок/SGBD/disasm/`.
+In total, **three distinct versions**. Copies are stored in
+`прошивки приборок/SGBD/` with descriptive names; disassembled jobs are in
+`прошивки приборок/SGBD/disasm/`.
 
-Новый инструмент: `прошивки приборок/tools/sgbd_disasm.py` — дизассемблер
-джобов BEST/1 с адресами и разрешёнными целями переходов, плюс дамп
-расшифрованных байт по диапазону.
+New tool: `прошивки приборок/tools/sgbd_disasm.py` — a disassembler for
+BEST/1 jobs with addresses and resolved branch targets, plus a dump of
+decrypted bytes for a given range.
 
 ```bash
 python3 tools/sgbd_disasm.py SGBD/KOMB87_spdaten69.prg --list
@@ -28,109 +28,109 @@ python3 tools/sgbd_disasm.py SGBD/KOMB87_spdaten69.prg --job SPEICHER_LESEN
 python3 tools/sgbd_disasm.py SGBD/KOMB87_spdaten69.prg --raw 0x1B274,0x1B3FF
 ```
 
-## 2. Метаданные основной версии
+## 2. Metadata of the Primary Version
 
 ```
 BIP:            07.01.00
-Ревизия:        5.2
-Автор:          Eurospace EI-42 Kugelmann, Eurospace EI-42 Kuppe, Bertrandt EI-…
-Последнее изм.: Wed Nov 20 10:37:09 2013
-Джобов:         140
-Таблиц:         33
+Revision:       5.2
+Author:         Eurospace EI-42 Kugelmann, Eurospace EI-42 Kuppe, Bertrandt EI-…
+Last modified:  Wed Nov 20 10:37:09 2013
+Jobs:           140
+Tables:         33
 ```
 
 ---
 
-## 3. Карта служб и routine ID — главный результат
+## 3. Service and Routine ID Map — Key Result
 
-Джобы и их официальные комментарии (это документация BMW, а не наш вывод):
+Jobs and their official comments (this is BMW documentation, not our inference):
 
-| Джоб | Служба KWP2000 | ID / routine | Фрагмент телетраммы |
+| Job | KWP2000 Service | ID / routine | Telegram fragment |
 |---|---|---|---|
 | `SPEICHER_LESEN` | **`$23` ReadMemoryByAddress** | — | `86 FF F1 23 …` |
-| `SPEICHER_SCHREIBEN` | **`$3D` WriteMemoryByAddress** | — | `80 FF F1 …` (длина переменная) |
+| `SPEICHER_SCHREIBEN` | **`$3D` WriteMemoryByAddress** | — | `80 FF F1 …` (variable length) |
 | `AUTHENTISIERUNG_ZUFALLSZAHL_LESEN` | `$31` StartRoutineByLocalIdentifier | **`$07` RequestForAuthentication** | `83 FF F1 31 07 00` |
-| `AUTHENTISIERUNG_START` | `$31` | **`$08` ReleaseAuthentication** | ключ передаётся в `BINAER_BUFFER` |
+| `AUTHENTISIERUNG_START` | `$31` | **`$08` ReleaseAuthentication** | key is passed in `BINAER_BUFFER` |
 | `FLASH_SIGNATUR_PRUEFEN` | `$31` | **`$09` CheckSignature** | `83 FF F1 31 09 02` |
 | `FLASH_PROGRAMMIER_STATUS_LESEN` | `$31` | **`$0A`** | `82 FF F1 31 0A` |
 | `FLASH_LOESCHEN` | `$31` | **`$02` ClearMemory** | `89 FF F1 31 02 00 00 00 06 00 00 00` |
 | `FLASH_SCHREIBEN_ADRESSE` | **`$34` RequestDownload** | — | `89 FF F1 34 00 00 00 06 00 00 00 00` |
-| `FLASH_SCHREIBEN` | **`$36` TransferData** | — | телетрамма собирается из данных |
+| `FLASH_SCHREIBEN` | **`$36` TransferData** | — | telegram is assembled from data |
 | `FLASH_ZEITEN_LESEN` | `$22` ReadDataByCommonIdentifier | **ID `0x2501`** | `83 FF F1 22 25 01` |
 | `FLASH_BLOCKLAENGE_LESEN` | `$22` | **ID `0x2506`** | `83 FF F1 22 25 06` |
 
-`AUTHENTISIERUNG_START` — аргумент `BINAER_BUFFER`, в комментарии прямо:
-*«Byte 21,…. : **Schluesseldaten**»* (ключевые данные), *«Byte 4 :
-Authentisierungszeit in Sekunden»*.
+`AUTHENTISIERUNG_START` — argument `BINAER_BUFFER`, the comment explicitly states:
+*"Byte 21,…. : **Schluesseldaten**"* (key data), *"Byte 4 :
+Authentisierungszeit in Sekunden"*.
 
-`FLASH_LOESCHEN` — аргумент `BINAER_BUFFER` с полностью документированной
-раскладкой (см. § 7).
+`FLASH_LOESCHEN` — argument `BINAER_BUFFER` with a fully documented
+layout (see § 7).
 
 ---
 
-## 4. `SPEICHERSEGMENT` — числовые коды сегментов памяти
+## 4. `SPEICHERSEGMENT` — Numeric Memory Segment Codes
 
-Это то, что нужно для чтения защищённой области через `SPEICHER_LESEN`.
+This is what is needed to read the protected area via `SPEICHER_LESEN`.
 
-| `SEG_BYTE` | Имя | Смысл |
+| `SEG_BYTE` | Name | Meaning |
 |---|---|---|
 | `0x00` | `LAR` | linearAdressRange |
-| `0x01` | `ROMI` | ROM/EPROM, внутренний |
-| `0x02` | `ROMX` | ROM/EPROM, внешний |
-| `0x03` | `NVRAM` | NV-RAM (характеристики, память DTC) |
-| `0x04` | `RAMIS` | RAM внутренний (short MOV) |
-| `0x05` | `RAMXX` | RAM внешний (x data MOV) |
-| **`0x06`** | **`FLASH`** | **Flash EPROM, внутренний** |
+| `0x01` | `ROMI` | ROM/EPROM, internal |
+| `0x02` | `ROMX` | ROM/EPROM, external |
+| `0x03` | `NVRAM` | NV-RAM (characteristics, DTC memory) |
+| `0x04` | `RAMIS` | RAM internal (short MOV) |
+| `0x05` | `RAMXX` | RAM external (x data MOV) |
+| **`0x06`** | **`FLASH`** | **Flash EPROM, internal** |
 | `0x07` | `UIFM` | User Info Field Memory |
 | `0x08` | `VODM` | Vehicle Order Data Memory |
-| **`0x09`** | **`FLASHX`** | **Flash EPROM, внешний** |
-| `0x0B` | `RAMIL` | RAM внутренний (long MOV / регистры) |
-| `0xFF` | `???` | неизвестный сегмент |
+| **`0x09`** | **`FLASHX`** | **Flash EPROM, external** |
+| `0x0B` | `RAMIL` | RAM internal (long MOV / registers) |
+| `0xFF` | `???` | unknown segment |
 
-Джоб `SPEICHER_LESEN(SEGMENT, ADRESSE, ANZAHL)` — принимает **имя** сегмента
-(строкой), сам достаёт `SEG_BYTE` через `tabget`, и проверяет `ADRESSE`
-в диапазоне `0x000000–0xFFFFFF`, `ANZAHL` — 1…254.
+The job `SPEICHER_LESEN(SEGMENT, ADRESSE, ANZAHL)` takes the segment **name**
+(as a string), looks up `SEG_BYTE` itself via `tabget`, and validates `ADRESSE`
+in the range `0x000000–0xFFFFFF`, and `ANZAHL` in 1…254.
 
-**Практический вывод для H1:** чтобы прочитать `0xFFC000–0xFFFFFF`, нужно
-вызвать `SPEICHER_LESEN` с `SEGMENT = "FLASH"` (код `0x06`), `ADRESSE =
-0xFFC000`, `ANZAHL = 254`, в цикле.
+**Practical takeaway for H1:** to read `0xFFC000–0xFFFFFF`, call
+`SPEICHER_LESEN` with `SEGMENT = "FLASH"` (code `0x06`), `ADRESSE =
+0xFFC000`, `ANZAHL = 254`, in a loop.
 
-**Симметрично для записи:** `SPEICHER_SCHREIBEN` — это `$3D`
-WriteMemoryByAddress с теми же аргументами (`SEGMENT`, `ADRESSE`, `ANZAHL`,
-данные), и он **не входит** в группу «Firmware/Flash» с challenge-response.
-Если ЭБУ разрешает `$3D` в сегменте `FLASH`, задача решается вообще без
-эксплойта. Проверять на донорском щитке и на заведомо безобидном адресе —
-например, внутри NVRAM, — прежде чем пробовать FLASH.
+**Symmetrically for writing:** `SPEICHER_SCHREIBEN` is `$3D`
+WriteMemoryByAddress with the same arguments (`SEGMENT`, `ADRESSE`, `ANZAHL`,
+data), and it is **not part** of the "Firmware/Flash" group with challenge-response.
+If the ECU allows `$3D` in the `FLASH` segment, the problem is solved without any
+exploit at all. Test on a donor cluster and at a known-harmless address —
+for example, inside NVRAM — before trying FLASH.
 
 ---
 
-## 5. `AUTHENTISIERUNG` — режим сообщает сам ЭБУ
+## 5. `AUTHENTISIERUNG` — The ECU Reports the Mode Itself
 
-Таблица `AUTHENTISIERUNG` в SGBD:
+Table `AUTHENTISIERUNG` in the SGBD:
 
-| `AUTH_NR` | Текст |
+| `AUTH_NR` | Text |
 |---|---|
 | `0x01` | `Simple` |
 | `0x02` | `Symetrisch` |
 | `0x03` | `Asymetrisch` |
 | `0xFF` | `Keine` |
 
-В конце `AUTHENTISIERUNG_ZUFALLSZAHL_LESEN` код делает
-`tabseek "AUTH_NR"` → `ergs "AUTHENTISIERUNG", S1`, то есть **декодирует
-полученный от ЭБУ байт в текст режима**.
+At the end of `AUTHENTISIERUNG_ZUFALLSZAHL_LESEN`, the code executes
+`tabseek "AUTH_NR"` → `ergs "AUTHENTISIERUNG", S1`, meaning it **decodes
+the byte returned by the ECU into the mode text**.
 
-**Это важный практический факт:** режим аутентификации не надо угадывать —
-`$31 $07` возвращает и случайное число, и **тип аутентификации**. Один запрос
-на живом щитке закрывает вопрос, какой из `Simple`/`Symetrisch`/`Asymmetrisch`
-используется.
+**This is an important practical fact:** the authentication mode does not need
+to be guessed — `$31 $07` returns both the random number and the **authentication
+type**. A single request on a live cluster settles which of
+`Simple`/`Symetrisch`/`Asymmetrisch` is used.
 
 ---
 
-## 6. Два независимых диапазона подписи: PAF и DAF — обоснование H2
+## 6. Two Independent Signature Ranges: PAF and DAF — Rationale for H2
 
-Таблица `PROGRAMMIERSTATUS` в SGBD:
+Table `PROGRAMMIERSTATUS` in the SGBD:
 
-| `SB` | Текст |
+| `SB` | Text |
 |---|---|
 | `0x01` | Normalbetrieb |
 | `0x03` | Speicher gelöscht |
@@ -141,26 +141,26 @@ WriteMemoryByAddress с теми же аргументами (`SEGMENT`, `ADRESS
 | `0x0C` | Programm nicht vorhanden oder nicht vollständig |
 | `0x0F` | Daten nicht vorhanden oder nicht vollständig |
 
-Тот же набор повторяется в `RESULTCOMMENT` джоба `FLASH_LOESCHEN`
-(«5 = Signaturpruefung PAF nicht durchgefuehrt»).
+The same set is repeated in the `RESULTCOMMENT` of the `FLASH_LOESCHEN` job
+("5 = Signaturpruefung PAF nicht durchgefuehrt").
 
-**PAF** = Programm-Austausch-Datei, **DAF** = Daten-Austausch-Datei. То есть
-подписей **две**, и они раздельные — ровно как в MS45 (`Daten;64` /
-`Programm;64`, см. § 10.1 основного плана). Джоб `FLASH_SIGNATUR_PRUEFEN`
-принимает аргумент `BEREICH` со значениями **`'Programm'`** и **`'Daten'`**,
-и в телетрамме передаёт `02` (для одного из них; разбор ветвления — в
+**PAF** = Programm-Austausch-Datei, **DAF** = Daten-Austausch-Datei. That means
+there are **two** signatures, and they are separate — just like in MS45 (`Daten;64` /
+`Programm;64`, see § 10.1 of the main plan). The `FLASH_SIGNATUR_PRUEFEN` job
+takes the argument `BEREICH` with values **`'Programm'`** and **`'Daten'`**,
+and sends `02` in the telegram (for one of them; branching analysis is in
 `SGBD/disasm/FLASH_SIGNATUR_PRUEFEN.txt`).
 
-Это усиливает **H2** (атака «непокрытый диапазон»): если проверяемых
-диапазонов несколько и они задаются таблицей, вопрос «покрыта ли таблица
-подписью» становится ключевым. Проверять надо оба диапазона по отдельности и
-отдельно выяснить, что остаётся вне их.
+This strengthens **H2** (the "uncovered range" attack): if there are multiple
+checked ranges defined by a table, the question "is the table covered by the
+signature" becomes critical. Both ranges must be checked separately, and it must
+be determined separately what remains outside them.
 
 ---
 
-## 7. Формат полезной нагрузки `BINAER_BUFFER` (из комментариев джобов)
+## 7. `BINAER_BUFFER` Payload Format (from Job Comments)
 
-Документирован прямо в SGBD для `FLASH_LOESCHEN` и `AUTHENTISIERUNG_START`:
+Documented directly in the SGBD for `FLASH_LOESCHEN` and `AUTHENTISIERUNG_START`:
 
 ```
 Byte 0           : Datentyp (1:Daten, 2:Maskendaten)
@@ -178,18 +178,18 @@ Byte 21,....     : Flashdaten  /  Schluesseldaten
 Byte 21+Anzahl   : ETX (0x03)
 ```
 
-**Важно:** телетрамму собирает сам SGBD — приложение может не знать байтовую
-упаковку, если вызывает джоб через EDIABAS/`api32`/`ediabasx`. Это аргумент
-за то, чтобы на первом этапе (H1) не писать транспорт, а просто вызвать
-`SPEICHER_LESEN`.
+**Important:** the SGBD itself builds the telegram — the application does not need
+to know the byte packing if it invokes the job via EDIABAS/`api32`/`ediabasx`. This
+is an argument for not writing a custom transport at the first stage (H1), and
+simply calling `SPEICHER_LESEN`.
 
 ---
 
-## 8. Диагностический концепт: D-CAN
+## 8. Diagnostic Concept: D-CAN
 
-Таблицы `KONZEPT_TABELLE` и `SG_DIAGNOSEKONZEPT`:
+Tables `KONZEPT_TABELLE` and `SG_DIAGNOSEKONZEPT`:
 
-| `NR` | Концепт |
+| `NR` | Concept |
 |---|---|
 | **`0x10`** | **D-CAN** |
 | `0x0F` | BMW-FAST |
@@ -197,33 +197,33 @@ Byte 21+Anzahl   : ETX (0x03)
 | `0x0C` | KWP2000 |
 | `0x06` | DS2 |
 
-`SG_DIAGNOSEKONZEPT` выставляет ранг 1 для **BMW-FAST** — то есть для KOMBI
-основной концепт BMW-FAST, а D-CAN доступен как `0x10`. Это согласуется с
-выводом § 7 плана: на E9x после 2007 г. физика D-CAN, а кадрирование —
-BMW-FAST. Выбор концепта делают джобы `DIAGNOSEPROTOKOLL_LESEN` /
-`DIAGNOSEPROTOKOLL_SETZEN`.
+`SG_DIAGNOSEKONZEPT` assigns rank 1 to **BMW-FAST** — meaning that for KOMBI the
+primary concept is BMW-FAST, while D-CAN is available as `0x10`. This matches the
+conclusion of § 7 of the plan: on E9x after 2007 the physical layer is D-CAN, while
+the framing is BMW-FAST. Concept selection is handled by the
+`DIAGNOSEPROTOKOLL_LESEN` / `DIAGNOSEPROTOKOLL_SETZEN` jobs.
 
 ---
 
-## 9. Чего в SGBD **нет**: ключевого материала
+## 9. What Is **Not** in the SGBD: Key Material
 
-Поиск по расшифрованному содержимому `KOMB87.prg` (1,28 МБ) по ключевым
-словам `key`, `schluess`, `pabd`, `auth`, `signat`, `passw`, `rsa`, `md5`,
-`secret`, `test` дал только:
+Searching the decrypted contents of `KOMB87.prg` (1.28 MB) for the keywords
+`key`, `schluess`, `pabd`, `auth`, `signat`, `passw`, `rsa`, `md5`,
+`secret`, `test` yielded only:
 
-* имена джобов и кодов ошибок (`ERROR_AUTHENTICATION`,
+* job names and error codes (`ERROR_AUTHENTICATION`,
   `ERROR_SG_AUTHENTISIERUNG`, **`ERROR_TESTER_SERIAL_NR`**,
   `ERROR_FLASH_SIGNATURE_CHECK`);
-* тайминги (`FLASH_AUTHENTISIERZEIT`, `FLASH_SIGNATURTESTZEIT`);
-* `KEY1…KEY3`, `KEY10_KEY15` — это ключи сервисного интервала **CBS**, не криптография.
+* timings (`FLASH_AUTHENTISIERZEIT`, `FLASH_SIGNATURTESTZEIT`);
+* `KEY1…KEY3`, `KEY10_KEY15` — these are **CBS** service interval keys, not cryptography.
 
-**Никаких `RSA`/`MD5`/`PABD` и никаких блобов ключей.** Скан всего файла на
-окна по 64 байта с высокой энтропией и низкой печатностью не дал кандидатов.
+**No `RSA`/`MD5`/`PABD` and no key blobs.** Scanning the entire file for
+64-byte windows with high entropy and low printability produced no candidates.
 
-При этом в `.ipo` (скрипт прошивки) есть строки:
+Meanwhile, the `.ipo` (flashing script) contains the lines:
 
 ```
-, AUTHENTISIERUNG_START ( SG-Schluessel ...)     ← «ключ ЭБУ» передаётся в джоб
+, AUTHENTISIERUNG_START ( SG-Schluessel ...)     ← "ECU key" is passed to the job
 Authentisierungsart :
 Key  : 
 Schluessellaenge   
@@ -231,33 +231,33 @@ PABD-SG_AUTHENTISIERUNG
 PABD-TestSchluesselAuthentisierung
 ```
 
-**Вывод:** SGBD — это транспорт и протокол; он **не** содержит секрета.
-Ключевой материал (или алгоритм его вывода) приходит от вызывающей стороны —
-то есть из `.ipo`/WinKFP/ISTA, и для режима `Symetrisch` он обязан быть
-восстановим. Для режима `Asymmetrisch` приватный ключ у BMW, и тогда остаётся
-только обход.
+**Conclusion:** the SGBD is transport and protocol; it does **not** contain the
+secret. The key material (or its derivation algorithm) comes from the caller —
+that is, from `.ipo`/WinKFP/ISTA — and for the `Symetrisch` mode it must be
+recoverable. For the `Asymmetrisch` mode, BMW holds the private key, leaving only
+a bypass.
 
-`ERROR_TESTER_SERIAL_NR` — косвенное подтверждение, что в схеме участвует
-**серийный номер тестера**, как и в документированной схеме MS45
+`ERROR_TESTER_SERIAL_NR` is indirect confirmation that the **tester serial number**
+participates in the scheme, just as in the documented MS45 scheme
 (`MD5(userID ‖ serialNumber ‖ seed)`).
 
-**Следующий шаг для этой ветки:** декодировать `.ipo` (формат CABI,
-не BEST/1 — `decoderPrg.py` его не берёт, см. § 4.5 плана) и найти, откуда
-берётся `SG-Schluessel` и что такое `PABD-TestSchluesselAuthentisierung`.
+**Next step for this branch:** decode `.ipo` (CABI format, not BEST/1 —
+`decoderPrg.py` does not handle it, see § 4.5 of the plan) and find where
+`SG-Schluessel` comes from and what `PABD-TestSchluesselAuthentisierung` is.
 
 ---
 
-## 10. Что это меняет в плане
+## 10. What This Changes in the Plan
 
-| Было | Стало |
+| Was | Now |
 |---|---|
-| «Добыть `komb87.prg`» — пункт 1 критического списка | **выполнено**; пункт снят |
-| «Коды сегментов `SPEICHER_*` неизвестны» | получены: `FLASH = 0x06`, `FLASHX = 0x09`, `LAR = 0x00` |
-| «ID рутин `NG_*` неизвестны» | получены: `$31` → `02` ClearMemory, `07` RequestForAuthentication, `08` ReleaseAuthentication, `09` CheckSignature, `0A` статус |
-| Режим аутентификации `SMA/SMB/SMC` — неясен | **ЭБУ сам сообщает режим** ответом на `$31 $07` |
-| Подпись — «одна на всё» | **две раздельные: PAF (Programm) и DAF (Daten)** → H2 усиливается |
-| Ключ искать в SGBD | **в SGBD его нет** (проверено); ветка ведёт в `.ipo` |
+| "Obtain `komb87.prg`" — item 1 on the critical list | **done**; item closed |
+| "Segment codes for `SPEICHER_*` are unknown" | obtained: `FLASH = 0x06`, `FLASHX = 0x09`, `LAR = 0x00` |
+| "Routine IDs for `NG_*` are unknown" | obtained: `$31` → `02` ClearMemory, `07` RequestForAuthentication, `08` ReleaseAuthentication, `09` CheckSignature, `0A` status |
+| Authentication mode `SMA/SMB/SMC` — unclear | **the ECU reports the mode itself** in response to `$31 $07` |
+| Signature — "one for everything" | **two separate ones: PAF (Programm) and DAF (Daten)** → H2 is strengthened |
+| Look for the key in the SGBD | **not in the SGBD** (verified); branch leads to `.ipo` |
 
-Итог: **H1 переходит из «надо разобраться» в «можно выполнять»** —
-сегмент, адрес и джоб известны, осталось вызвать. H2 подтверждён структурно
-(две подписи). H4/H6 требуют декодера `.ipo`.
+Summary: **H1 moves from "needs investigation" to "ready to execute"** —
+the segment, address, and job are known; it only remains to invoke it. H2 is
+confirmed structurally (two signatures). H4/H6 require an `.ipo` decoder.

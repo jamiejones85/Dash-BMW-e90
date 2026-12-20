@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
-"""Достаёт из SGBD (.prg от SP-Daten) список job'ов и телеграммы запросов.
+"""Extracts job names and request telegrams from an SGBD (.prg from SP-Daten).
 
-Зачем. Идентификаторы диагностических данных BMW публично не документированы,
-и мы собирались нащупывать их, слушая трафик Tool32. Оказалось, что этого не
-нужно: телеграмма лежит прямо в байткоде job'а, её видно в дизассемблере как
+Why. BMW diagnostic data identifiers are not publicly documented, and we
+originally planned to find them by sniffing Tool32 traffic. It turns out
+that is unnecessary: the telegram sits right in the job bytecode and appears
+in the disassembly as:
 
     move  S1,{$82.B,$FF.B,$F1.B,$21.B,$0A.B}
-                 |    |    |    |    +-- идентификатор данных
-                 |    |    |    +------- сервис KWP2000
-                 |    |    +------------ адрес тестера
-                 |    +----------------- адрес блока, подставляется EDIABAS
-                 +---------------------- формат: 0x80 | длина полезной части
+                 |    |    |    |    +-- data identifier
+                 |    |    |    +------- KWP2000 service
+                 |    |    +------------ tester address
+                 |    +----------------- ECU address, filled in by EDIABAS
+                 +---------------------- format: 0x80 | payload length
 
-Метод проверен на job'е, где идентификатор продублирован в комментарии:
-KOMB87 STATUS_TANKINHALT комментирован как "$21 ReadDataByLocalIdentifier,
-$0A Tankinhalt" — извлечённая телеграмма 82 FF F1 21 0A совпала.
+The method was verified on a job where the identifier is duplicated in a
+comment: KOMB87 STATUS_TANKINHALT is commented as "$21 ReadDataByLocalIdentifier,
+$0A Tankinhalt" — the extracted telegram 82 FF F1 21 0A matched.
 
-Использование:
-    python3 tools/sgbd_extract.py <файл.prg> [шаблон-имени]
+Usage:
+    python3 tools/sgbd_extract.py <file.prg> [name-pattern]
 
-Примеры:
+Examples:
     python3 tools/sgbd_extract.py ".../E89/ecu/GS19D.prg" TEMPERATUR
     python3 tools/sgbd_extract.py ".../E89/ecu/KOMB87.prg" TANK
 
-Требуется декодер BimmerDaten: путь задаётся BIMMERDATEN или лежит рядом.
+Requires the BimmerDaten decoder: set BIMMERDATEN or place it alongside the repo.
 """
 
 import os
@@ -37,7 +38,7 @@ BIMMERDATEN = os.environ.get("BIMMERDATEN", str(_DEFAULT_BIMMERDATEN))
 TELEGRAM = re.compile(r"move\s+S\d+,\{([^}]*)\}")
 BYTE = re.compile(r"\$([0-9A-F]{2})\.B")
 
-# Сервисы KWP2000, которые реально встречаются в этих SGBD.
+# KWP2000 services that actually appear in these SGBDs.
 SERVICES = {
     "21": "ReadDataByLocalIdentifier",
     "22": "ReadDataByCommonIdentifier",
@@ -49,7 +50,7 @@ SERVICES = {
 
 
 def telegrams(job):
-    """Все телеграммы job'а. Короткие отбрасываем: это не запросы."""
+    """All telegrams in the job. Drop short ones: they are not requests."""
     out = []
     for line in job.disassembly:
         m = TELEGRAM.search(line)
@@ -62,7 +63,7 @@ def telegrams(job):
 
 
 def describe(tel):
-    """Пояснение к телеграмме: сервис и идентификатор."""
+    """Human-readable summary of a telegram: service and identifier."""
     if len(tel) < 4:
         return ""
     svc = tel[3]
@@ -80,17 +81,17 @@ def main():
     try:
         from decoderPrg import parse_prg
     except ImportError:
-        print(f"не найден decoderPrg.py в {BIMMERDATEN}", file=sys.stderr)
-        print("задайте путь через переменную BIMMERDATEN", file=sys.stderr)
+        print(f"decoderPrg.py not found in {BIMMERDATEN}", file=sys.stderr)
+        print("set the path via the BIMMERDATEN environment variable", file=sys.stderr)
         return 1
 
     path = sys.argv[1]
     pattern = sys.argv[2] if len(sys.argv) > 2 else ""
 
     prg = parse_prg(path)
-    print(f"=== {os.path.basename(path)} — {len(prg.jobs)} job'ов ===")
+    print(f"=== {os.path.basename(path)} — {len(prg.jobs)} jobs ===")
     if prg.info.author:
-        print(f"автор: {prg.info.author}")
+        print(f"author: {prg.info.author}")
     print()
 
     shown = 0
@@ -102,7 +103,7 @@ def main():
             continue
         shown += 1
 
-        # Первая строка комментария обычно и есть человеческое название.
+        # The first comment line is usually the human-readable name.
         note = ""
         for c in job.comments:
             m = re.search(r"JOBCOMMENT:(.+)", c)
@@ -116,7 +117,7 @@ def main():
         for t in tels[:3]:
             print(f"    {' '.join(t):<28} {describe(t)}")
 
-        # Результаты с единицами измерения — по ним видно, что вернётся.
+        # Results with units — these show what the job returns.
         for c in job.comments:
             m = re.search(r"RESULT:(STAT_\S+_WERT)", c)
             if m:
@@ -124,7 +125,7 @@ def main():
         print()
 
     if not shown:
-        print("ничего не найдено — проверьте шаблон имени")
+        print("nothing found — check the name pattern")
     return 0
 
 

@@ -1,174 +1,169 @@
 # Dash-BMW-e90
 
 > **🌐 [rzhavoezubilo.github.io/Dash-BMW-e90](https://rzhavoezubilo.github.io/Dash-BMW-e90/)** —
-> самое интересное из проекта в одном месте: интерактивный эмулятор экрана
-> приборки, справочник джобов и адресов прошивки, схема UART-подключения
-> к процессору для снятия дампа.
->
-> **🌐 [rzhavoezubilo.github.io/Dash-BMW-e90](https://rzhavoezubilo.github.io/Dash-BMW-e90/)** —
 > the highlights of the project in one place: an interactive emulator of the
 > cluster display, a reference of diagnostic jobs and firmware addresses, and
-> the UART wiring guide for dumping the MCU flash. *(Site available in English.)*
+> the UART wiring guide for dumping the MCU flash.
 
-Проекты вокруг приборной панели BMW E90 и вывода на неё произвольных
-параметров.
+Projects centered on the BMW E90 instrument cluster and displaying arbitrary
+parameters on it.
 
-Щиток: семейство **KMBI_PL2** (`HKOML2`, `BKOML2`, `DKOML2`, `KOMBL2`),
-микроконтроллер **Fujitsu/Spansion MB90F395HA** (F2MC-16LX, 512 КБ флеша
-по адресам `0xF80000–0xFFFFFF`), диагностический SGBD **`KOMB87.prg`**.
-
----
-
-## Цель
-
-Программное обеспечение, позволяющее **заливать кастомную прошивку в приборку
-по проводу, без программатора** — тот же класс продукта, что `xHP Flashtool`
-(кастомные прошивки в АКПП ZF через D-CAN) и `MHD Flasher` (моторы N54/N55
-через OBD).
-
-Что должна уметь кастомная прошивка:
-
-1. выводить **все доступные показатели** и в верхнюю, и в нижнюю часть дисплея;
-2. менять отображение передачи: не просто `D`/`S`, а `D1…D6`, `S1…S6`;
-3. выводить **8 передач** — требование свапа АКПП на ZF 8HP;
-4. в перспективе — **генератор прошивки**: пользователь выбирает свою приборку
-   (программа сама читает её версию), отмечает нужные параметры и получает
-   готовый образ.
-
-**Чего проект не делает:** не подбирает и не ломает RSA-ключи подписи BMW.
-Задача — в другом классе: найти то, **что подпись не покрывает** (непокрытый
-диапазон памяти либо непокрытую таблицу диапазонов). Именно так работают
-коммерческие флешеры для BMW.
+Cluster: **KMBI_PL2** family (`HKOML2`, `BKOML2`, `DKOML2`, `KOMBL2`),
+**Fujitsu/Spansion MB90F395HA** microcontroller (F2MC-16LX, 512 KB flash
+at `0xF80000–0xFFFFFF`), diagnostic SGBD **`KOMB87.prg`**.
 
 ---
 
-## Состояние
+## Goal
 
-Проект в стадии **реверс-инжиниринга**. Читать и понимать — можно, писать
-в приборку — пока нет.
+Software that makes it possible to **flash custom firmware into the cluster
+over a cable, without a hardware programmer** — the same class of product as
+`xHP Flashtool` (custom firmware for ZF automatic transmissions over D-CAN)
+and `MHD Flasher` (N54/N55 engines over OBD).
 
-Что уже установлено:
+What the custom firmware should be able to do:
 
-* защищённая область `0xFFC000–0xFFFFFF` (загрузчик и векторы CPU) **не
-  пишется ни одним** штатным файлом обновления `.0pa`/`.0ba` — значит,
-  её надо снять дампом;
-* протокол прошивки разобран по SGBD: сервисы `$23`/`$34`/`$36`/`$3D`,
-  рутины `$31` → `$02` ClearMemory, `$07` RequestForAuthentication,
-  `$08` ReleaseAuthentication, `$09` CheckSignature, `$0A` статус;
-* подписей **две и они раздельные** — `PAF` (Programm) и `DAF` (Daten);
-* транспорт D-CAN делает сам кабель `K+DCAN`, от хоста нужен только BMW-FAST
-  на 115200 8N1.
+1. display **all available parameters** on both the upper and lower sections of the screen;
+2. change gear indication: not just `D`/`S`, but `D1…D6`, `S1…S6`;
+3. display **8 gears** — a requirement for the ZF 8HP transmission swap;
+4. in the future — a **firmware generator**: the user selects their cluster
+   (the program reads its version automatically), checks the desired parameters,
+   and gets a ready-to-flash image.
 
-Ближайшая задача — снять дамп `0xFFC000–0xFFFFFF`:
+**What this project does NOT do:** it does not brute-force or crack BMW's RSA
+signing keys. The problem is in a different class: finding what **the signature
+does not cover** (an uncovered memory range or an uncovered range table). That
+is how commercial BMW flashers work.
+
+---
+
+## Status
+
+The project is in the **reverse-engineering** phase. Reading and understanding
+are possible; writing to the cluster is not yet implemented.
+
+What has already been established:
+
+* the protected region `0xFFC000–0xFFFFFF` (bootloader and CPU vectors) is
+  **not written by any** stock `.0pa`/`.0ba` update file — so it must be
+  dumped directly;
+* the flashing protocol has been reversed from the SGBD: services
+  `$23`/`$34`/`$36`/`$3D`, routines `$31` → `$02` ClearMemory,
+  `$07` RequestForAuthentication, `$08` ReleaseAuthentication,
+  `$09` CheckSignature, `$0A` status;
+* there are **two separate signatures** — `PAF` (Programm) and `DAF` (Daten);
+* D-CAN transport is handled by the `K+DCAN` cable itself; the host only needs
+  BMW-FAST at 115200 8N1.
+
+The immediate next task is dumping `0xFFC000–0xFFFFFF`:
 [`docs/research/INSTRUCTION_READ_FLASH.md`](docs/research/INSTRUCTION_READ_FLASH.md).
 
 ---
 
-## Структура
+## Structure
 
 ```
-docs/                       Результаты реверса — смысловое ядро проекта
-  BMW_KOMBI_PL2_RESEARCH.md          сводный справочник по платформе PL2
-  BMW_KOMBI_FLASHER_PLAN.md          анализ, поверхность атаки, дорожная карта
-  D-CAN_TRANSPORT_RESEARCH.md        протокол кабеля K+DCAN, BMW-FAST
-  BMW_KOMBI_PL2_BOOTLOADER_SIGNATURE_RU.md   схемы подписи BMW, публичные эксплойты
+docs/                       Reverse-engineering results — the core of the project
+  BMW_KOMBI_PL2_RESEARCH.md          consolidated reference for the PL2 platform
+  BMW_KOMBI_FLASHER_PLAN.md          analysis, attack surface, roadmap
+  D-CAN_TRANSPORT_RESEARCH.md        K+DCAN cable protocol, BMW-FAST
+  BMW_KOMBI_PL2_BOOTLOADER_SIGNATURE_RU.md   BMW signing schemes, public exploits
   article/
-    drive2_gear_box_article.html     готовая статья для Drive2 со всеми апдейтами
+    drive2_gear_box_article.html     finished Drive2 article with all updates
   research/
-    ANALYSIS_NOTES.md                подробный журнал реверса (читать первым)
-    HANDOFF.md                       конспект журнала
-    KOMB87_JOBS.md                   133 описанных джоба SGBD (из 140)
-    KOMB87_SGBD_FINDINGS.md          разбор SGBD: сегменты, рутины, телетраммы
-    INSTRUCTION_READ_FLASH.md        пошаговая инструкция для Windows
-    disasm/                          листинги ключевых джобов
+    ANALYSIS_NOTES.md                detailed reverse-engineering log (read first)
+    HANDOFF.md                       summary of the log
+    KOMB87_JOBS.md                   133 documented SGBD jobs (out of 140)
+    KOMB87_SGBD_FINDINGS.md          SGBD breakdown: segments, routines, telegrams
+    INSTRUCTION_READ_FLASH.md        step-by-step guide for Windows
+    disasm/                          listings of key jobs
 
-can-display/                Модуль вывода параметров на физический экран (Arduino / PlatformIO)
-  src/, lib/, include/               прошивка МК, обработчики K-CAN и PT-CAN
-  cad/, docs/enclosure/              3D-модели и чертежи корпусов (SCAD, STL, SVG)
-  docs/                              документация CAN-сигналов, распиновка
+can-display/                Module for displaying parameters on a physical screen (Arduino / PlatformIO)
+  src/, lib/, include/               MCU firmware, K-CAN and PT-CAN handlers
+  cad/, docs/enclosure/              3D models and enclosure drawings (SCAD, STL, SVG)
+  docs/                              CAN signal documentation, pinout
 
-tools/                       Все вспомогательные программы, по одному подкаталогу на инструмент
-  flasher/                          Приложение: чтение и (в перспективе) запись
-    check_bmw_env.py                   проверка окружения: Python, api32.dll, EDIABAS,
-                                       OBD.INI, COM-порт, кабель, SGBD приборки
-    kombi_read_flash.py                чтение памяти через EDIABAS api32.dll
-  re/                                Декодеры прошивок и SGBD
-    parse_ihex.py                      .0pa/.0ba → карта памяти
-    dump_flat.py, diff_hex.py          утилиты работы с образами
-    f2mc_disasm.py                     декодер инструкций F2MC-16LX
-    f2mc_cfg.py                        рекурсивный дизассемблер / поиск функций
-    f2mc_batch.py, f2mc_family.py      пакетный анализ и сравнение семейств
-    f2mc_compare.py, f2mc_pairdiff.py  структурное сравнение билдов
-    f2mc_icalls.py                     анализ косвенных вызовов
-    sgbd_disasm.py                     дизассемблер джобов SGBD (.prg)
+tools/                       All helper programs, one subdirectory per tool
+  flasher/                          Application: reading and (eventually) writing
+    check_bmw_env.py                   environment check: Python, api32.dll, EDIABAS,
+                                       OBD.INI, COM port, cable, cluster SGBD
+    kombi_read_flash.py                memory reading via EDIABAS api32.dll
+  re/                                Firmware and SGBD decoders
+    parse_ihex.py                      .0pa/.0ba → memory map
+    dump_flat.py, diff_hex.py          image utilities
+    f2mc_disasm.py                     F2MC-16LX instruction decoder
+    f2mc_cfg.py                        recursive disassembler / function finder
+    f2mc_batch.py, f2mc_family.py      batch analysis and family comparison
+    f2mc_compare.py, f2mc_pairdiff.py  structural build comparison
+    f2mc_icalls.py                     indirect call analysis
+    sgbd_disasm.py                     SGBD (.prg) job disassembler
   check_firmware/
-    check_firmware.py                  сверка локальных образов по манифесту
+    check_firmware.py                  verify local images against the manifest
   patcher/, fujitsu_uart_flasher/,
   bitmap_tool/, bench_cluster_emulator/,
-  ui_simulator/                      остальные утилиты (см. их README)
-  site/                              генераторы данных для сайта (см. ниже)
+  ui_simulator/                      other utilities (see their READMEs)
+  site/                              data generators for the website (see below)
 
-site/                        Статический сайт (GitHub Pages) — справочник,
-                             эмулятор экрана, схема UART. index.html, reference/,
-                             emulator/, uart/. Часть страниц генерируется
-                             (см. «Сайт» ниже) — не редактируются руками.
+site/                        Static website (GitHub Pages) — reference,
+                             display emulator, UART wiring diagram. index.html,
+                             reference/, emulator/, uart/. Some pages are
+                             generated (see "Website" below) — do not edit by hand.
 
-tests/                       Юнит-тесты для tools/ (pytest)
+tests/                       Unit tests for tools/ (pytest)
 
-firmware-manifest.json      SHA-256 образов, которые НЕ хранятся в репозитории
+firmware-manifest.json      SHA-256 checksums of images NOT stored in the repository
 ```
 
 ---
 
-## Чего в репозитории нет
+## What Is Not in This Repository
 
-**Образов прошивок и файлов SP-Daten здесь нет и не будет.** `.0pa`, `.0ba`,
-`KOMB87.prg`, `*.DAT`, `*.HIS`, `*.HWH` — собственность BMW, и публиковать их
-нельзя. По той же причине не публикуются руководства производителей.
+**Firmware images and SP-Daten files are not here and never will be.** `.0pa`,
+`.0ba`, `KOMB87.prg`, `*.DAT`, `*.HIS`, and `*.HWH` are BMW property and may
+not be redistributed. Vendor manuals are omitted for the same reason.
 
-Вместо файлов лежит [`firmware-manifest.json`](firmware-manifest.json) с их
-контрольными суммами SHA-256 — так результаты остаются воспроизводимыми.
+Instead, the repository contains [`firmware-manifest.json`](firmware-manifest.json)
+with their SHA-256 checksums so results remain reproducible.
 
-Свои копии (из вашей установки BMW Standard Tools или пакета SP-Daten) положите
-в `local-firmware/` и проверьте:
+Place your own copies (from your BMW Standard Tools installation or SP-Daten
+package) into `local-firmware/` and verify them:
 
 ```bash
-python tools/check_firmware/check_firmware.py --list     # что ожидается
-python tools/check_firmware/check_firmware.py            # сверить local-firmware/
+python tools/check_firmware/check_firmware.py --list     # what is expected
+python tools/check_firmware/check_firmware.py            # verify local-firmware/
 ```
 
 ---
 
-## Быстрый старт
+## Quick Start
 
-### Инструменты разбора
+### Analysis Tools
 
-Чистый Python, внешних зависимостей нет. `sgbd_disasm.py` дополнительно
-использует парсер контейнера SGBD из проекта
-[BimmerDaten](https://github.com/zer02dev/BimmerDaten):
+Pure Python, no external dependencies. `sgbd_disasm.py` additionally uses the
+SGBD container parser from [BimmerDaten](https://github.com/zer02dev/BimmerDaten):
 
 ```bash
 git clone https://github.com/zer02dev/BimmerDaten
 cd tools/re
-python3 sgbd_disasm.py <путь>/KOMB87.prg --list
-python3 sgbd_disasm.py <путь>/KOMB87.prg --job SPEICHER_LESEN
-python3 f2mc_cfg.py <путь>/9316169A.0pa --range 0xF9C000,0xFF0000 --json out.json
+python3 sgbd_disasm.py <path>/KOMB87.prg --list
+python3 sgbd_disasm.py <path>/KOMB87.prg --job SPEICHER_LESEN
+python3 f2mc_cfg.py <path>/9316169A.0pa --range 0xF9C000,0xFF0000 --json out.json
 ```
 
-### Чтение памяти приборки
+### Reading Cluster Memory
 
-Требуется **Windows**, установленные BMW Standard Tools и **32-битный Python**
-(`pydiabas` загружает 32-битную `api32.dll`):
+Requires **Windows**, BMW Standard Tools installed, and **32-bit Python**
+(`pydiabas` loads the 32-bit `api32.dll`):
 
 ```bash
 py -3-32 -m pip install -r tools/flasher/requirements.txt
 
-# окружение целиком: Python, pydiabas, api32.dll, EDIABAS.INI, OBD.INI,
-# COM-порт, драйвер кабеля, SGBD приборки в EcuPath
+# entire environment: Python, pydiabas, api32.dll, EDIABAS.INI, OBD.INI,
+# COM port, cable driver, cluster SGBD in EcuPath
 py -3-32 tools/flasher/check_bmw_env.py
 
-# сверка проприетарных файлов с манифестом (по SHA-256: имена в установке
-# SP-Daten отличаются от наших, поэтому поиск идёт по содержимому)
+# verify proprietary files against the manifest (by SHA-256: filenames in an
+# SP-Daten installation differ from ours, so matching is done by content)
 py -3-32 tools/flasher/check_bmw_env.py --firmware-scan "G:\SP-DATEN 67.1"
 
 py -3-32 tools/flasher/kombi_read_flash.py --check
@@ -177,92 +172,93 @@ py -3-32 tools/flasher/kombi_read_flash.py --segment LAR \
     --start 0xFFC000 --end 0x1000000 --out boot.bin
 ```
 
-`check_bmw_env.py` проверяет установку BMW Standard Tools, `--check` у
-`kombi_read_flash.py` — только Python и `pydiabas`. Код возврата:
-0 — всё на месте, 1 — предупреждения (чаще всего не подключён кабель),
-2 — критично, работать не получится. Приборку скрипт не опрашивает.
+`check_bmw_env.py` checks the BMW Standard Tools installation; `--check` in
+`kombi_read_flash.py` checks only Python and `pydiabas`. Exit codes:
+0 — everything is in place, 1 — warnings (most commonly the cable is not
+connected), 2 — critical, cannot proceed. The script does not query the cluster.
 
-Подробная пошаговая инструкция, включая стенд на K-CAN:
+Detailed step-by-step instructions, including a K-CAN bench setup:
 [`docs/research/INSTRUCTION_READ_FLASH.md`](docs/research/INSTRUCTION_READ_FLASH.md).
 
-### Разработка: lint и тесты
+### Development: Lint and Tests
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
-ruff check tools tests   # статический анализ
-pytest -q                # юнит-тесты (tests/)
+ruff check tools tests   # static analysis
+pytest -q                # unit tests (tests/)
 ```
 
-CI (GitHub Actions, `.github/workflows/ci.yml`) гоняет оба шага на каждый push
-и pull request на Python 3.10 и 3.12. Тесты покрывают чистую логику
+CI (GitHub Actions, `.github/workflows/ci.yml`) runs both steps on every push
+and pull request on Python 3.10 and 3.12. Tests cover pure logic
 (`tools/re/parse_ihex.py`, `dump_flat.py`, `diff_hex.py`, `f2mc_disasm.py`,
-`tools/check_firmware/check_firmware.py`) — всё, что не требует Windows,
-EDIABAS или подключённого кабеля.
+`tools/check_firmware/check_firmware.py`) — everything that does not require
+Windows, EDIABAS, or a connected cable.
 
 ---
 
-## Сайт
+## Website
 
-Статический сайт в [`site/`](site/) — публичный справочный слой поверх
-`docs/`: таблица джобов SGBD с поиском, карта служб KWP2000, известные
-адреса патчей, эмулятор экрана щитка и схема UART-подключения. Публикуется
-на GitHub Pages Actions-воркфлоу [`pages.yml`](.github/workflows/pages.yml)
-при пуше в `main`
-(после **однократной ручной настройки**: Settings → Pages → Build and
-deployment → Source → **GitHub Actions** — сам воркфлоу включить Pages
-из CLI не может).
+The static website in [`site/`](site/) is a public reference layer on top of
+`docs/`: a searchable SGBD job table, a KWP2000 service map, known patch
+addresses, a cluster display emulator, and a UART wiring diagram. It is
+published to GitHub Pages by the [`pages.yml`](.github/workflows/pages.yml)
+Actions workflow on push to `main`
+(after a **one-time manual setup**: Settings → Pages → Build and
+deployment → Source → **GitHub Actions** — the workflow itself cannot enable
+Pages via CLI).
 
-Часть страниц **генерируется** из источников, которые и остаются истиной
-(markdown-журнал реверса, `tools/ui_simulator/`) — после правок там нужно
-пересобрать сайт:
+Some pages are **generated** from sources that remain the source of truth
+(the markdown reverse-engineering log, `tools/ui_simulator/`) — after editing
+them, rebuild the site:
 
 ```bash
 python3 tools/site/build_jobs_data.py   # docs/research/KOMB87_JOBS.md -> site/reference/jobs-data.js
 python3 tools/site/sync_emulator.py     # tools/ui_simulator/index.html -> site/emulator/simulator.html
 ```
 
-CI проверяет синхронность обоих файлов (`--check`) на каждый push/PR — если
-кто-то поправил источник и забыл пересобрать сайт, сборка покраснеет.
+CI checks that both files are in sync (`--check`) on every push/PR — if
+someone edits a source and forgets to rebuild the site, the build will fail.
 
-Локальный просмотр без сервера — просто откройте `site/index.html` в
-браузере (сайт полностью статический, без зависимостей и build-шага).
+To view locally without a server, simply open `site/index.html` in a browser
+(the site is completely static, with no dependencies or build step).
 
 ---
 
-## Смежные проекты
+## Related Projects
 
 * [**bmw-e90-can-display**](https://github.com/RzhavoeZubilo/bmw-e90-can-display) —
-  отдельный проект: дополнительный дисплей на Arduino Nano, слушает PT-CAN/K-CAN
-  и показывает температуры и напряжение. Отдельный репозиторий, потому что это
-  самостоятельная прошивка со своим жизненным циклом.
+  a separate project: an auxiliary display on an Arduino Nano that listens to
+  PT-CAN/K-CAN and shows temperatures and voltage. Separate repository because
+  it is standalone firmware with its own lifecycle.
 * [DBC-mega-merge](https://github.com/Maseg535/E90-and-e8x-DBC-mega-merge-project) —
-  база описаний CAN-сигналов E9x.
-* [BimmerDaten](https://github.com/zer02dev/BimmerDaten) — парсер EDIABAS `.prg`.
+  E9x CAN signal definition database.
+* [BimmerDaten](https://github.com/zer02dev/BimmerDaten) — EDIABAS `.prg` parser.
 * [EdiabasLib](https://github.com/uholeschak/ediabaslib),
-  [ediabasx](https://github.com/emdzej/ediabasx) — реализации транспорта и VM.
+  [ediabasx](https://github.com/emdzej/ediabasx) — transport and VM implementations.
 
-Все они подключены как внешние зависимости, а не вендорены в этот репозиторий.
-
----
-
-## Лицензия
-
-**GNU GPL-3.0** (см. [LICENSE](LICENSE)).
-
-Это не формальность: `tools/re/sgbd_disasm.py` использует парсер контейнера SGBD
-из BimmerDaten, который является портом BimmerDis, основанного на ediabaslib, —
-оба под GPL-3.0. Использование такого модуля делает производной всю работу,
-поэтому лицензия выбрана осознанно и совпадает с лицензиями соседних проектов.
+All of these are used as external dependencies rather than vendored into this repository.
 
 ---
 
-## Предупреждение о рисках
+## License
 
-* **`SPEICHER_SCHREIBEN`, `FLASH_LOESCHEN`, `FLASH_SCHREIBEN*` не запускать**
-  до полного понимания модели восстановления: неудачная запись может оставить
-  щиток неработоспособным, а программатора для восстановления нет.
-* Все эксперименты с записью — **только на донорском щитке**.
-* Загрузочная область `0xFFC000–0xFFFFFF` не должна перезаписываться ни при
-  каких обстоятельствах, пока она не разобрана.
+**GNU GPL-3.0** (see [LICENSE](LICENSE)).
+
+This is not a formality: `tools/re/sgbd_disasm.py` uses the SGBD container
+parser from BimmerDaten, which is a port of BimmerDis based on ediabaslib —
+both licensed under GPL-3.0. Using that module makes the entire work a
+derivative work, so the license was chosen deliberately and matches the
+neighboring projects.
+
+---
+
+## Risk Warning
+
+* **Do NOT run `SPEICHER_SCHREIBEN`, `FLASH_LOESCHEN`, or `FLASH_SCHREIBEN*`**
+  until the recovery model is fully understood: a failed write can brick the
+  cluster, and there is no recovery programmer available.
+* All write experiments must be performed **only on a donor cluster**.
+* The bootloader region `0xFFC000–0xFFFFFF` must never be overwritten under
+  any circumstances until it has been fully analyzed.

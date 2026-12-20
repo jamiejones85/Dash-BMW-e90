@@ -4,7 +4,7 @@
 .vscode/launch.json
 .vscode/ipch
 
-# симулятор дисплея: собранные объекты и картинки
+# display simulator: compiled objects and images
 sim/out/
 
 # macOS

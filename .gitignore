@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────────────
-#  Проприетарные образы BMW / SP-Daten — НЕ публикуются.
-#  Кладите свои копии в local-firmware/ и сверяйте по манифесту:
+#  Proprietary BMW / SP-Daten images — NOT published.
+#  Place your own copies in local-firmware/ and verify against the manifest:
 #      python tools/check-firmware.py
 # ─────────────────────────────────────────────────────────────
 local-firmware/
@@ -16,10 +16,10 @@ local-firmware/
 *.bin
 *.hex
 
-# Документация производителей (копирайт) — тоже локально
+# Vendor documentation (copyrighted) — also local only
 docs/vendor/
 
-# ── сборка и мусор ──
+# ── build artifacts and junk ──
 __pycache__/
 *.py[cod]
 *.o
@@ -31,7 +31,7 @@ __pycache__/
 .venv/
 venv/
 
-# ── результаты прогонов ──
+# ── run outputs ──
 *.manifest.json
 !firmware-manifest.json
 dumps/

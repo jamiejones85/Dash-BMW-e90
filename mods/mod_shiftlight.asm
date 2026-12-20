@@ -1,89 +1,90 @@
 ; ==============================================================================
-;  ⚠⚠⚠  НЕПРОВЕРЕННЫЙ ЧЕРНОВИК — НЕ ЗАЛИВАТЬ  ⚠⚠⚠  (аудит 2026-10-24)
-;  Этот модуль НЕ подтверждён дизассемблером и частично ОПРОВЕРГНУТ:
-;    * 0xFF2843 — реальная функция, но её семантика «bars(level,max)» НЕ
-;      проверена (docs/research/HANDOFF.md);
-;    * пороги RPM ниже — выдуманы: таких констант в образе нет, и этот файл
-;      противоречит mods/README.md по самим значениям;
-;    * RAM[0x0B2A] == 'M' — не подтверждено (в разобранном месте туда пишется
-;      только '<' / '>' / пробел).
-;  По этой причине модуль уже УДАЛЁН из tools/patcher/kombi_patcher.py
-;  (коммит 7f9914b). Файл оставлен как черновик идеи. Подробности и вердикты —
-;  docs/research/AUDIT_2026-10.md и docs/research/HANDOFF.md.
+;  ⚠⚠⚠  UNVERIFIED DRAFT — DO NOT FLASH  ⚠⚠⚠  (audit 2026-10-24)
+;  This module is NOT confirmed by disassembly and is partially DISPROVEN:
+;    * 0xFF2843 is a real function, but its "bars(level,max)" semantics are NOT
+;      verified (docs/research/HANDOFF.md);
+;    * the RPM thresholds below are made up: no such constants exist in the
+;      image, and this file contradicts mods/README.md on the values themselves;
+;    * RAM[0x0B2A] == 'M' is unconfirmed (at the analyzed site only '<' / '>' /
+;      space are written there).
+;  For this reason, the module has already been REMOVED from
+;  tools/patcher/kombi_patcher.py (commit 7f9914b). The file is kept as a draft
+;  idea. Details and verdicts — docs/research/AUDIT_2026-10.md and
+;  docs/research/HANDOFF.md.
 ; ==============================================================================
 ;  BMW E90 DKOML2 (MB90F395HA / F2MC-16LX) Custom Firmware Module
-;  Модуль: mod_shiftlight.asm (Прогрессивный Shift-Light на лампах ACC)
+;  Module: mod_shiftlight.asm (Progressive Shift-Light on ACC lamps)
 ; ==============================================================================
-;  Размещение: Свободный карман H2 по адресу 0xFB9FF0 (Flash)
-;  Назначение:
-;    В ручном режиме АКПП [M] зажигает полоски дистанции ACC в зависимости от RPM:
-;      < 4000 RPM  -> все полоски выключены
-;      4000..4499  -> 1-я полоска (нижняя)
-;      4500..4999  -> 2 полоски
-;      5000..5199  -> 3 полоски
-;      >= 5200     -> СТРОБОСКОП (все 4 полоски + боковые рельсы на ~10 Гц)
-;    Машинка (ID 0x24) принудительно отключена per user specification.
+;  Placement: Free pocket H2 at address 0xFB9FF0 (Flash)
+;  Purpose:
+;    In manual transmission mode [M], lights up ACC distance bars based on RPM:
+;      < 4000 RPM  -> all bars off
+;      4000..4499  -> 1st bar (bottom)
+;      4500..4999  -> 2 bars
+;      5000..5199  -> 3 bars
+;      >= 5200     -> STROBE (all 4 bars + side rails at ~10 Hz)
+;    Car icon (ID 0x24) is forcibly disabled per user specification.
 ; ==============================================================================
 
             .SECTION    MOD_SHIFTLIGHT, CODE, ALIGN=2
             .ORG        0xFB9FF0
 
-; --- Точки входа штатных подпрограмм приборки ---
-FN_SET_TELLTALE     .EQU    0xFD47ED    ; (state, id) -> управление лампами
-FN_SET_ACC_BARS     .EQU    0xFF2843    ; (bar_level, max_bars) -> отрисовка полосок
+; --- Entry points of stock cluster subroutines ---
+FN_SET_TELLTALE     .EQU    0xFD47ED    ; (state, id) -> lamp control
+FN_SET_ACC_BARS     .EQU    0xFF2843    ; (bar_level, max_bars) -> draw bars
 
-; --- Идентификаторы ламп ACC ---
-ID_ACC_CAR          .EQU    0x24        ; Силуэт автомобиля ACC (не используется)
-ID_ACC_ROAD         .EQU    0x25        ; Боковые линии разметки
+; --- ACC lamp identifiers ---
+ID_ACC_CAR          .EQU    0x24        ; ACC car silhouette (unused)
+ID_ACC_ROAD         .EQU    0x25        ; Side lane lines
 
-; --- Буферы оперативной памяти (RAM) DKOML2 ---
-RAM_GEAR_CHAR1      .EQU    0x0B2A      ; Первый символ режима ('M', 'D', 'P', 'R')
-RAM_BLINK_STATE     .EQU    0x0EB4      ; Свободный байт флага полупериода стробоскопа
+; --- DKOML2 RAM buffers ---
+RAM_GEAR_CHAR1      .EQU    0x0B2A      ; First character of mode ('M', 'D', 'P', 'R')
+RAM_BLINK_STATE     .EQU    0x0EB4      ; Free byte for strobe half-period flag
 
 ; ==============================================================================
-; Подпрограмма mod_shiftlight_tick
-; Вызывается из основного цикла обработки тахометра CAN 0x0AA
-; Вход:  RW0 = Текущие обороты двигателя (RPM) в 1/min
+; Subroutine mod_shiftlight_tick
+; Called from the main CAN 0x0AA tachometer processing loop
+; Input: RW0 = Current engine speed (RPM) in 1/min
 ; ==============================================================================
             .GLOBAL     mod_shiftlight_tick
 mod_shiftlight_tick:
             LINK        0x00
-            PUSHW       RLST(0xC7)      ; Сохранение регистров RW0-RW2, RW4-RW6
+            PUSHW       RLST(0xC7)      ; Save registers RW0-RW2, RW4-RW6
 
-            ; 1. Проверяем режим коробки: активен ли ручной режим [M]?
-            ;    Символ 'M' имеет ASCII код 0x4D.
+            ; 1. Check gearbox mode: is manual mode [M] active?
+            ;    Character 'M' has ASCII code 0x4D.
             MOV         A, [RAM_GEAR_CHAR1]
             CMP         A, #0x4D
-            BNE         .acc_all_off    ; Если не режим 'M' -> гасим полоски
+            BNE         .acc_all_off    ; If not in 'M' mode -> turn off bars
 
-            ; 2. Проверяем пороги оборотов двигателя (входное значение в RW0)
+            ; 2. Check engine RPM thresholds (input value in RW0)
             MOVW        A, RW0
 
-            ; --- Порог 4: Стробоскоп (>= 5200 RPM) ---
+            ; --- Threshold 4: Strobe (>= 5200 RPM) ---
             CMPW        A, #5200
             BGE         .stage_strobe
 
-            ; --- Порог 3: 3 полоски (>= 5000 RPM) ---
+            ; --- Threshold 3: 3 bars (>= 5000 RPM) ---
             CMPW        A, #5000
             BGE         .stage_3_bars
 
-            ; --- Порог 2: 2 полоски (>= 4500 RPM) ---
+            ; --- Threshold 2: 2 bars (>= 4500 RPM) ---
             CMPW        A, #4500
             BGE         .stage_2_bars
 
-            ; --- Порог 1: 1 полоска (>= 4000 RPM) ---
+            ; --- Threshold 1: 1 bar (>= 4000 RPM) ---
             CMPW        A, #4000
             BGE         .stage_1_bar
 
-            ; --- Обороты ниже 4000 -> Выключить всё ---
+            ; --- RPM below 4000 -> Turn everything off ---
             BRA         .acc_all_off
 
 ; ------------------------------------------------------------------------------
-; Обработчики ступеней
+; Stage handlers
 ; ------------------------------------------------------------------------------
 
 .stage_1_bar:
-            ; Гасим боковые рельсы (ID 0x25, state 0)
+            ; Turn off side rails (ID 0x25, state 0)
             MOVN        A, #0
             PUSHW       A
             MOV         A, #ID_ACC_ROAD
@@ -91,7 +92,7 @@ mod_shiftlight_tick:
             CALLP       [FN_SET_TELLTALE]
             ADD         SSP, #0x04
 
-            ; Зажигаем 1 полоску: FN_SET_ACC_BARS(1, 4)
+            ; Light up 1 bar: FN_SET_ACC_BARS(1, 4)
             MOVN        A, #4           ; MAX_BARS = 4
             PUSHW       A
             MOVN        A, #1           ; LEVEL = 1
@@ -101,7 +102,7 @@ mod_shiftlight_tick:
             BRA         .exit
 
 .stage_2_bars:
-            ; Гасим боковые рельсы
+            ; Turn off side rails
             MOVN        A, #0
             PUSHW       A
             MOV         A, #ID_ACC_ROAD
@@ -109,7 +110,7 @@ mod_shiftlight_tick:
             CALLP       [FN_SET_TELLTALE]
             ADD         SSP, #0x04
 
-            ; Зажигаем 2 полоски: FN_SET_ACC_BARS(2, 4)
+            ; Light up 2 bars: FN_SET_ACC_BARS(2, 4)
             MOVN        A, #4
             PUSHW       A
             MOVN        A, #2           ; LEVEL = 2
@@ -119,7 +120,7 @@ mod_shiftlight_tick:
             BRA         .exit
 
 .stage_3_bars:
-            ; Гасим боковые рельсы
+            ; Turn off side rails
             MOVN        A, #0
             PUSHW       A
             MOV         A, #ID_ACC_ROAD
@@ -127,7 +128,7 @@ mod_shiftlight_tick:
             CALLP       [FN_SET_TELLTALE]
             ADD         SSP, #0x04
 
-            ; Зажигаем 3 полоски: FN_SET_ACC_BARS(3, 4)
+            ; Light up 3 bars: FN_SET_ACC_BARS(3, 4)
             MOVN        A, #4
             PUSHW       A
             MOVN        A, #3           ; LEVEL = 3
@@ -137,14 +138,14 @@ mod_shiftlight_tick:
             BRA         .exit
 
 .stage_strobe:
-            ; Инвертируем байт полупериода мигания для стробоскопа
+            ; Invert the blink half-period byte for the strobe
             MOV         A, [RAM_BLINK_STATE]
             XOR         A, #0x01
             MOV         [RAM_BLINK_STATE], A
             CMP         A, #0x01
-            BNE         .acc_all_off    ; В фазе "выкл" гасим всё
+            BNE         .acc_all_off    ; In the "off" phase, turn everything off
 
-            ; В фазе "вкл" зажигаем боковые рельсы и все 4 полоски!
+            ; In the "on" phase, light up the side rails and all 4 bars!
             MOVN        A, #1
             PUSHW       A
             MOV         A, #ID_ACC_ROAD
@@ -154,14 +155,14 @@ mod_shiftlight_tick:
 
             MOVN        A, #4
             PUSHW       A
-            MOVN        A, #4           ; LEVEL = 4 (все полоски)
+            MOVN        A, #4           ; LEVEL = 4 (all bars)
             PUSHW       A
             CALLP       [FN_SET_ACC_BARS]
             ADD         SSP, #0x04
             BRA         .exit
 
 .acc_all_off:
-            ; Выключаем боковые рельсы
+            ; Turn off side rails
             MOVN        A, #0
             PUSHW       A
             MOV         A, #ID_ACC_ROAD
@@ -169,7 +170,7 @@ mod_shiftlight_tick:
             CALLP       [FN_SET_TELLTALE]
             ADD         SSP, #0x04
 
-            ; Выключаем все полоски: FN_SET_ACC_BARS(0, 4)
+            ; Turn off all bars: FN_SET_ACC_BARS(0, 4)
             MOVN        A, #4
             PUSHW       A
             MOVN        A, #0           ; LEVEL = 0

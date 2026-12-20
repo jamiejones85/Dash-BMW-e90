@@ -1,6 +1,6 @@
-/* Dash-BMW-e90 site — общая тема.
-   Палитра намеренно повторяет янтарный LCD щитка: чёрный фон, оранжевый
-   акцент (#ff5e00 — тот же цвет, что и .pixel-text в эмуляторе экрана). */
+/* Dash-BMW-e90 site — shared theme.
+   The palette intentionally matches the cluster's amber LCD: black background,
+   orange accent (#ff5e00 — the same color as .pixel-text in the display emulator). */
 
 :root {
   --bg: #0b0a08;
@@ -261,7 +261,7 @@ footer.site {
 footer.site a { color: var(--text-dim); }
 footer.site a:hover { color: var(--accent); }
 
-/* ---- язык: показываем только активный ---- */
+/* ---- language: show only the active one ---- */
 html:not([data-lang="en"]) body [lang="en"],
 html[data-lang="en"] body [lang="ru"] { display: none !important; }
 
@@ -285,7 +285,7 @@ html[data-lang="en"] body [lang="ru"] { display: none !important; }
 .support-link:hover { background: var(--accent-soft); }
 [hidden] { display: none !important; }
 
-/* ---- переключатель вариантов схемы ---- */
+/* ---- wiring variant switcher ---- */
 .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0; }
 .tabs button {
   font: 600 13px var(--sans);

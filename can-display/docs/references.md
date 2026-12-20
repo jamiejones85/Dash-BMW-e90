@@ -1,128 +1,129 @@
-# Внешние источники
+# External Sources
 
-Что использовано по ходу работы и что именно каждый источник дал. Полезно
-тем, что видно, какие выводы подтверждены независимо, а какие держатся на
-одном источнике.
+What was used along the way and what exactly each source provided. This is
+useful because it makes clear which conclusions are independently confirmed and
+which ones rest on a single source.
 
 ---
 
-## Данные о шине
+## Bus Data
 
 ### DBC-mega-merge
 
-`github.com/Maseg535/E90-and-e8x-DBC-mega-merge-project`, клон лежит в
-`../DBC-mega-merge`. Сведённый DBC по E8x/E9x: 386 сообщений, 430 сигналов,
-плюс захваты с живой машины и HIL-стенда.
+`github.com/Maseg535/E90-and-e8x-DBC-mega-merge-project`, cloned into
+`../DBC-mega-merge`. Consolidated DBC for E8x/E9x: 386 messages, 430 signals,
+plus captures from a live car and a HIL bench.
 
-**Дал:** все определения в `lib/KCan` и `lib/PtCan`. Файл
-`tools/known_values.json` содержит самые частые байты по каждому ID — на них
-построены тесты декодеров.
+**Provided:** all definitions in `lib/KCan` and `lib/PtCan`. The file
+`tools/known_values.json` contains the most frequent bytes per ID — the
+decoder tests are built on them.
 
-**Ограничения:** 275 сообщений из 386 без единого сигнала; 104 ID встречаются
-в логах, но в DBC отсутствуют вовсе. Сами логи в репозиторий не попали, есть
-только выжимка, по которой нельзя восстановить ни периоды, ни корреляции.
+**Limitations:** 275 of 386 messages have not a single signal; 104 IDs appear
+in the logs but are missing from the DBC entirely. The raw logs themselves are
+not in the repository — only a summary, from which neither periods nor
+correlations can be reconstructed.
 
 ### loopybunny.co.uk/CarPC
 
-Справочник по K-CAN E90. **В DBC уже поглощён** — указан там источником
-десяти сигналов, включая скорость, двери, климат, поворотники.
+K-CAN reference for E90. **Already absorbed into the DBC** — cited there as
+the source of ten signals, including speed, doors, climate, and turn signals.
 
-Отдельная страница про интерфейс конкретики не содержит: перечислены Arduino
-и MCP2515, но ни распиновки, ни точек подключения, ни требований по
-терминированию там нет.
+The separate page on the interface contains no specifics: it lists Arduino and
+MCP2515, but gives no pinout, no tap points, and no termination requirements.
 
 ### SP-Daten 69.0 + BimmerDaten
 
-Заводские описания диагностики. Декодер `.prg` — `decoderPrg.py`, парсер
-данных кодирования — `daten_parser.py`.
+Factory diagnostic descriptions. `.prg` decoder — `decoderPrg.py`, coding
+data parser — `daten_parser.py`.
 
-**Дал:** телеграммы запросов ко всем блокам (см. [diag-jobs.md](diag-jobs.md)),
-подтверждение диапазона температуры ATF, диагноз проблемы с кодированием
-магнитолы (см. [rad2-coding.md](rad2-coding.md)).
+**Provided:** request telegrams for all ECUs (see [diag-jobs.md](diag-jobs.md)),
+confirmation of the ATF temperature range, and diagnosis of the head-unit
+coding issue (see [rad2-coding.md](rad2-coding.md)).
 
 ---
 
-## Чужие устройства того же назначения
+## Third-Party Devices for the Same Purpose
 
-### Инструкция к серийному зеркалу-дисплею
+### Manual for a Production Mirror-Display
 
-Бумажная инструкция к готовому устройству для E9x/E7x/E8x.
+Paper manual for a commercial unit for E9x/E7x/E8x.
 
-**Дала:** точную точку подключения PT-CAN — блок **JBBF**, синяя фишка
-**X14271**, контакт 1 = CAN H (синий/красный), контакт 2 = CAN L (красный).
-Это то, чего не было ни в одном другом источнике.
+**Provided:** the exact PT-CAN tap point — the **JBBF** module, blue connector
+**X14271**, pin 1 = CAN H (blue/red), pin 2 = CAN L (red). This was missing
+from every other source.
 
-Плюс идею обучения кнопки руля: устройство не знает ID заранее, а находит
-его, наблюдая, какой бит меняется при удержании. Реализовано в `lib/BtnLearn`.
+Plus the idea for steering-wheel button learning: the device does not know the
+ID ahead of time, and instead finds it by watching which bit changes while the
+button is held. Implemented in `lib/BtnLearn`.
 
 ### veikkos/e90-can-cluster
 
-`github.com/veikkos/e90-can-cluster` — Arduino, управляющий приборкой E90.
+`github.com/veikkos/e90-can-cluster` — an Arduino driving an E90 instrument
+cluster.
 
-**Дал:** распиновку 18-контактного разъёма приборки (pin 6 CAN H, pin 7
-CAN L, pin 9 12 В, pin 18 GND) и предупреждение про терминатор:
-«There should NOT be 120 Ohm termination in the CAN bus adapter».
+**Provided:** the pinout of the cluster's 18-pin connector (pin 6 CAN H, pin 7
+CAN L, pin 9 12 V, pin 18 GND) and the termination warning: “There should NOT
+be 120 Ohm termination in the CAN bus adapter”.
 
-### Серия записей на drive2 (E90 2007, дизель M57)
+### drive2 Post Series (E90 2007, M57 Diesel)
 
-Три записи одного автора: то же по смыслу устройство на ESP32, три итерации
-от 2,4″ до 5″ дисплея DWIN.
+Three posts by the same author: a similar device on ESP32, three iterations
+from a 2.4″ to a 5″ DWIN display.
 
-**Подтверждает независимо:**
+**Independently confirms:**
 
-| Вывод | Как подтверждён |
+| Conclusion | How it is confirmed |
 |---|---|
-| На OBD-разъёме широковещания нет | автор пришёл к тому же и ушёл к приборке |
-| Две шины: K-CAN 100, PT-CAN 500 | названы прямо теми же цифрами |
-| `0x3B4` = напряжение, первые 2 байта | совпадает с нашим декодером |
-| Терминатор 120 Ом надо снимать | у него SN65HVD230 с выпаянным резистором |
-| `0x2FC` двери | совпадает с DBC |
+| No broadcast traffic on the OBD port | the author reached the same conclusion and moved to the cluster |
+| Two buses: K-CAN 100, PT-CAN 500 | stated explicitly with the same numbers |
+| `0x3B4` = voltage, first 2 bytes | matches our decoder |
+| 120 Ω terminator must be removed | uses an SN65HVD230 with the resistor desoldered |
+| `0x2FC` doors | matches the DBC |
 
-**Новое, чего у нас не было:**
+**New details we did not have:**
 
-- **Засыпание по шине.** Устройство включается по зажиганию и выключается,
-  когда шина сообщает об отсутствии ключа. Лучше, чем искать цепь после
-  зажигания — см. [wiring.md](wiring.md).
-- **Многозначные ответы.** Он отмечает, что диагностические сообщения пакуют
-  несколько параметров в один ответ, и за счёт этого держит ~30 параметров
-  каждые 100 мс. Мы видели то же в SGBD: `STATUS_TANKINHALT` возвращает пять
-  значений за один запрос.
-- **K-line как параллельный канал** для того, чего нет в широковещании. Нам
-  недоступен: у него машина 2007 года, на нашей 2011 K-line заменён на D-CAN
-  (переход около 03/2007).
+- **Bus-driven sleep.** The device powers on with ignition and shuts down when
+  the bus reports no key present. Better than hunting for an ignition-switched
+  circuit — see [wiring.md](wiring.md).
+- **Multi-value replies.** He notes that diagnostic messages pack several
+  parameters into one reply, which lets him hold ~30 parameters every 100 ms.
+  We saw the same thing in SGBD: `STATUS_TANKINHALT` returns five values in a
+  single request.
+- **K-line as a parallel channel** for data missing from broadcasts. Not
+  available to us: his car is a 2007 model, while on our 2011 car K-line was
+  replaced by D-CAN (transition around 03/2007).
 
-Точку подключения он искал долго — плафон салона, блок света, топливный
-насос — и в итоге сел на комбинацию приборов. У нас эта задача решена
-инструкцией к серийному устройству, точка известна сразу.
+He searched a long time for a tap point — dome light, light module, fuel pump
+— and eventually tapped the instrument cluster. For us that problem is solved
+by the commercial unit's manual; the tap point is known up front.
 
 ---
 
-## Реверс прошивок приборки
+## Cluster Firmware Reverse Engineering
 
-`../прошивки приборок` — собственный проект владельца: разбор прошивок KOMBI
-(Siemens VDO PL2, Fujitsu MB90F395HA, F2MC-16LX) с самописным
-дизассемблером.
+`../прошивки приборок` — the owner's own project: analysis of KOMBI firmware
+(Siemens VDO PL2, Fujitsu MB90F395HA, F2MC-16LX) with a custom disassembler.
 
-**Дал:** понимание, что прошивка приборки содержит авторитетные распаковщики
-принимаемых ею кадров — найден распаковщик `0x1D2`. Это принципиально более
-надёжный источник определений, чем корреляция по логам.
+**Provided:** the insight that cluster firmware contains authoritative unpackers
+for the frames it receives — the unpacker for `0x1D2` was found. This is a
+fundamentally more reliable source of definitions than log correlation.
 
-**Упирается в:** подпись флеша (`FLASH_SIGNATUR_PRUEFEN`), из-за которой
-модифицированный образ обратно не зальётся. Отмечено самим автором как
-нерешённое.
+**Blocked by:** flash signature verification (`FLASH_SIGNATUR_PRUEFEN`), which
+prevents a modified image from being flashed back. Noted by the author himself
+as unsolved.
 
 ---
 
-## Что подтверждено сколькими источниками
+## What Is Confirmed by How Many Sources
 
-| Вывод | Источников |
+| Conclusion | Sources |
 |---|---|
-| OBD-разъём не даёт широковещания | 3: DBC, инструкция, drive2 |
-| Терминатор 120 Ом мешает | 2: veikkos, drive2 |
-| `0x1D6` = кнопки руля | 3: DBC, SGBD DSC, drive2 (косвенно) |
-| `0x3B4` = напряжение | 2: DBC (захваты), drive2 |
-| Температура ATF в `0x0B5` | 2: DBC, SGBD ZF (диапазон) |
-| Раскладка ответа DME на впуск | **0 — только вывод из порядка полей** |
-| Кнопки руля доступны на PT-CAN | 1: SGBD DSC, на машине не проверено |
+| OBD port does not carry broadcast traffic | 3: DBC, manual, drive2 |
+| 120 Ω terminator interferes | 2: veikkos, drive2 |
+| `0x1D6` = steering-wheel buttons | 3: DBC, SGBD DSC, drive2 (indirectly) |
+| `0x3B4` = voltage | 2: DBC (captures), drive2 |
+| ATF temperature in `0x0B5` | 2: DBC, SGBD ZF (range) |
+| DME intake temperature reply layout | **0 — inferred only from field order** |
+| Steering-wheel buttons available on PT-CAN | 1: SGBD DSC, not verified on the car |
 
-Последние две строки — то, что стоит проверить в первую очередь.
+The last two rows are what should be checked first.

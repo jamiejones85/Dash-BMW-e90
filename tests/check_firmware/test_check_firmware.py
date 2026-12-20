@@ -58,8 +58,8 @@ def test_main_reports_missing_file(tmp_path, monkeypatch, capsys):
     rc = check_firmware.main()
 
     out = capsys.readouterr().out
-    assert rc == 0  # missing != bad: код возврата у check_firmware.py 0 даже при missing
-    assert "НЕТ       GHOST.0pa" in out
+    assert rc == 0  # missing != bad: check_firmware.py returns 0 even when missing
+    assert "MISSING   GHOST.0pa" in out
 
 
 def test_main_reports_hash_mismatch(tmp_path, monkeypatch, capsys):
@@ -82,4 +82,4 @@ def test_main_reports_hash_mismatch(tmp_path, monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert rc == 1
-    assert "ХЕШ       BAD.0pa" in out
+    assert "HASH      BAD.0pa" in out

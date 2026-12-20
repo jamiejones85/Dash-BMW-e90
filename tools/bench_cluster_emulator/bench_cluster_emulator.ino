@@ -1,30 +1,30 @@
 // ==============================================================================
 //  BMW E90 Instrument Cluster (KOMBI) Bench Emulator
-//  Эмулятор стенда для приборной панели BMW E90 (K-CAN 100 kbps)
+//  Bench emulator for the BMW E90 instrument cluster (K-CAN 100 kbps)
 // ==============================================================================
-//  Позволяет включить приборную панель на столе без автомобиля:
-//  - Кадр зажигания 0x130 (пробуждение и удержание Kl.15)
-//  - Обороты двигателя 0x0AA (тахометр)
-//  - Скорость 0x1A6 (спидометр)
-//  - Режим селектора АКПП 0x1D2 (P, R, N, D, M1..M8)
-//  - Индикация ACC 0x190/0x193 (машинка и 4 полоски дистанции для Shift-Light)
+//  Allows powering up the instrument cluster on a bench without the vehicle:
+//  - Ignition frame 0x130 (wake-up and Kl.15 keep-alive)
+//  - Engine RPM 0x0AA (tachometer)
+//  - Vehicle speed 0x1A6 (speedometer)
+//  - Automatic transmission selector mode 0x1D2 (P, R, N, D, M1..M8)
+//  - ACC indication 0x190/0x193 (car silhouette and 4 distance bars for Shift-Light)
 //
-//  Управление через Serial Monitor (115200 бод):
-//    w / s - увеличить / уменьшить обороты (+/- 500 RPM)
-//    p, r, n, d, m - переключение режима коробки
-//    1 .. 8 - выбор передачи в режиме M
-//    a - переключение полосок ACC (0 -> 1 -> 2 -> 3 -> 4 -> стробоскоп)
-//    t - авто-тест (sweep оборотов 0..7000 RPM для проверки шифтлайта)
+//  Serial Monitor controls (115200 baud):
+//    w / s - increase / decrease RPM (+/- 500 RPM)
+//    p, r, n, d, m - switch transmission mode
+//    1 .. 8 - select gear in M mode
+//    a - cycle ACC bars (0 -> 1 -> 2 -> 3 -> 4 -> strobe)
+//    t - auto-test (0..7000 RPM sweep to test the shift light)
 // ==============================================================================
 
 #include <SPI.h>
 #include <mcp_can.h>
 
 // ------------------------------------------------------------------------------
-// Настройки оборудования
+// Hardware configuration
 // ------------------------------------------------------------------------------
-#define CAN_CS_PIN    10     // Пин CS модуля MCP2515 (на Nano обычно D10)
-#define CAN_OSC_8MHZ  1      // 1 если на плате кварц 8 МГц, 0 если 16 МГц
+#define CAN_CS_PIN    10     // MCP2515 CS pin (typically D10 on Nano)
+#define CAN_OSC_8MHZ  1      // 1 if the board has an 8 MHz crystal, 0 if 16 MHz
 
 #if CAN_OSC_8MHZ
   #define MCP_CLOCK_SETTING MCP_8MHZ
@@ -35,49 +35,49 @@
 MCP_CAN CAN(CAN_CS_PIN);
 
 // ------------------------------------------------------------------------------
-// Переменные состояния стенда
+// Bench state variables
 // ------------------------------------------------------------------------------
 bool sweepMode = false;
 int  targetRpm = 0;
 int  speedKmh  = 0;
 
-// Режимы коробки:
+// Transmission modes:
 // 0=P, 1=R, 2=N, 3=D, 4=M
-uint8_t gearMode = 3;  // По умолчанию 'D'
-uint8_t currentGear = 1; // Передача 1..8
+uint8_t gearMode = 3;  // Default: 'D'
+uint8_t currentGear = 1; // Gear 1..8
 
-// Ступени полосок ACC:
-// 0=выкл, 1=1 полоска, 2=2 полоски, 3=3 полоски, 4=все 4, 5=стробоскоп
+// ACC bar stages:
+// 0=off, 1=1 bar, 2=2 bars, 3=3 bars, 4=all 4, 5=strobe
 uint8_t accBars = 0;
 bool accBlinkState = false;
 
-// Таймеры отправки кадров
+// Frame transmission timers
 unsigned long last100ms = 0;
 unsigned long last200ms = 0;
 unsigned long lastSweep = 0;
 uint8_t aliveCounterAA  = 0;
 
 // ------------------------------------------------------------------------------
-// Вспомогательные функции отправки CAN
+// CAN transmission helper functions
 // ------------------------------------------------------------------------------
 
-// 0x130: Car Access System (CAS) - статус зажигания и ключа
+// 0x130: Car Access System (CAS) - ignition and key status
 void sendIgnitionStatus() {
-    // Byte 0: 0x45 (Kl.15 ON, двигатель запущен), Byte 1: 0x40 (ключ в замке)
+    // Byte 0: 0x45 (Kl.15 ON, engine running), Byte 1: 0x40 (key inserted)
     unsigned char frame[8] = { 0x45, 0x40, 0x20, 0x8F, 0xFE, 0x00, 0x00, 0x00 };
     CAN.sendMsgBuf(0x130, 0, 8, frame);
 }
 
-// 0x0AA: Обороты двигателя (DME)
+// 0x0AA: Engine RPM (DME)
 void sendEngineRpm(int rpm) {
     if (rpm < 0) rpm = 0;
     if (rpm > 8000) rpm = 8000;
-    uint16_t rawRpm = (uint16_t)(rpm * 4); // множитель 0.25 об/мин
+    uint16_t rawRpm = (uint16_t)(rpm * 4); // scale factor 0.25 RPM
 
     aliveCounterAA = (aliveCounterAA + 1) & 0x0E;
 
     unsigned char frame[8] = { 0 };
-    frame[0] = 0xFE; // Dummy CRC/статус
+    frame[0] = 0xFE; // Dummy CRC/status
     frame[1] = aliveCounterAA | 0x01;
     frame[2] = 0x00;
     frame[3] = 0x00;
@@ -89,7 +89,7 @@ void sendEngineRpm(int rpm) {
     CAN.sendMsgBuf(0x0AA, 0, 8, frame);
 }
 
-// 0x1A6: Скорость автомобиля (DSC)
+// 0x1A6: Vehicle speed (DSC)
 void sendVehicleSpeed(int kmh) {
     if (kmh < 0) kmh = 0;
     uint16_t rawSpeed = (uint16_t)(kmh * 10);
@@ -107,11 +107,11 @@ void sendVehicleSpeed(int kmh) {
     CAN.sendMsgBuf(0x1A6, 0, 8, frame);
 }
 
-// 0x1D2: Селектор АКПП и номер передачи
+// 0x1D2: Automatic transmission selector and gear number
 void sendGearSelection(uint8_t mode, uint8_t gear) {
     unsigned char frame[5] = { 0 };
 
-    // Байт 0: режим отображения
+    // Byte 0: display mode
     // 0x0B = P, 0x0D = R, 0x0E = N, 0x07 = D, 0x5C = M/S
     switch (mode) {
         case 0: frame[0] = 0x0B; break; // P
@@ -122,7 +122,7 @@ void sendGearSelection(uint8_t mode, uint8_t gear) {
         default: frame[0] = 0x07; break;
     }
 
-    // Байт 1: младшие биты - номер передачи (1..8)
+    // Byte 1: low bits - gear number (1..8)
     if (mode == 4) { // Manual
         frame[1] = (gear & 0x0F);
     } else {
@@ -136,11 +136,11 @@ void sendGearSelection(uint8_t mode, uint8_t gear) {
     CAN.sendMsgBuf(0x1D2, 0, 5, frame);
 }
 
-// 0x190: Индикация ACC (полоски и силуэт машины)
+// 0x190: ACC indication (bars and car silhouette)
 void sendAccStatus(uint8_t bars, bool blink) {
     unsigned char frame[8] = { 0 };
 
-    // Если включен стробоскоп и полупериод выключен
+    // If strobe is active and currently in the off half-cycle
     if (bars == 5 && !blink) {
         CAN.sendMsgBuf(0x190, 0, 8, frame);
         return;
@@ -148,12 +148,12 @@ void sendAccStatus(uint8_t bars, bool blink) {
 
     uint8_t stage = (bars == 5) ? 4 : bars;
 
-    // Байт 0: биты отображения полосок (1..4)
-    // Байт 1: флаг силуэта машины
+    // Byte 0: bar display bits (1..4)
+    // Byte 1: car silhouette flag
     if (stage > 0) {
-        frame[0] = 0x08 | (stage & 0x07); // Статус полосок
-        frame[1] = 0x40;                  // Флаг активной машинки ACC
-        frame[2] = (stage * 25);          // Дистанция
+        frame[0] = 0x08 | (stage & 0x07); // Bar status
+        frame[1] = 0x40;                  // Active ACC car silhouette flag
+        frame[2] = (stage * 25);          // Distance
     }
 
     CAN.sendMsgBuf(0x190, 0, 8, frame);
@@ -170,33 +170,33 @@ void setup() {
     Serial.println(F(" BMW E90 KOMBI Bench Simulator"));
     Serial.println(F("========================================"));
 
-    // Инициализация MCP2515 на скорости 100 кбит/с (K-CAN)
+    // Initialize MCP2515 at 100 kbps (K-CAN)
     if (CAN.begin(MCP_ANY, CAN_100KBPS, MCP_CLOCK_SETTING) == CAN_OK) {
-        Serial.println(F("[OK] CAN контроллер инициализирован (100 kbps)"));
+        Serial.println(F("[OK] CAN controller initialized (100 kbps)"));
     } else {
-        Serial.println(F("[ОШИБКА] Не удалось инициализировать MCP2515!"));
-        Serial.println(F("Проверьте SPI подключение и кварц (8 или 16 МГц)."));
+        Serial.println(F("[ERROR] Failed to initialize MCP2515!"));
+        Serial.println(F("Check SPI wiring and crystal oscillator (8 or 16 MHz)."));
         while (1) { delay(500); }
     }
 
     CAN.setMode(MCP_NORMAL);
 
-    Serial.println(F("\nКоманды управления:"));
-    Serial.println(F("  w / s  - Обороты тахометра (+/- 500 RPM)"));
-    Serial.println(F("  p/r/n/d/m - Селектор АКПП (P, R, N, D, M)"));
-    Serial.println(F("  1 .. 8 - Выбор передачи в режиме M"));
-    Serial.println(F("  a      - Тест полосок ACC (0..4 и стробоскоп)"));
-    Serial.println(F("  t      - Автоматический Sweep оборотов 0..7000"));
+    Serial.println(F("\nControl commands:"));
+    Serial.println(F("  w / s  - Tachometer RPM (+/- 500 RPM)"));
+    Serial.println(F("  p/r/n/d/m - Transmission selector (P, R, N, D, M)"));
+    Serial.println(F("  1 .. 8 - Gear selection in M mode"));
+    Serial.println(F("  a      - ACC bar test (0..4 and strobe)"));
+    Serial.println(F("  t      - Automatic RPM sweep 0..7000"));
     Serial.println(F("----------------------------------------\n"));
 }
 
 // ------------------------------------------------------------------------------
-// Главный цикл
+// Main loop
 // ------------------------------------------------------------------------------
 void loop() {
     unsigned long now = millis();
 
-    // 1. Обработка команд из Serial Monitor
+    // 1. Handle commands from Serial Monitor
     if (Serial.available()) {
         char c = (char)Serial.read();
         switch (c) {
@@ -212,29 +212,29 @@ void loop() {
                 speedKmh = targetRpm / 50;
                 Serial.print(F("RPM: ")); Serial.println(targetRpm);
                 break;
-            case 'p': case 'P': gearMode = 0; Serial.println(F("Режим: [P]")); break;
-            case 'r': case 'R': gearMode = 1; Serial.println(F("Режим: [R]")); break;
-            case 'n': case 'N': gearMode = 2; Serial.println(F("Режим: [N]")); break;
-            case 'd': case 'D': gearMode = 3; Serial.println(F("Режим: [D]")); break;
-            case 'm': case 'M': gearMode = 4; Serial.println(F("Режим: [M]")); break;
+            case 'p': case 'P': gearMode = 0; Serial.println(F("Mode: [P]")); break;
+            case 'r': case 'R': gearMode = 1; Serial.println(F("Mode: [R]")); break;
+            case 'n': case 'N': gearMode = 2; Serial.println(F("Mode: [N]")); break;
+            case 'd': case 'D': gearMode = 3; Serial.println(F("Mode: [D]")); break;
+            case 'm': case 'M': gearMode = 4; Serial.println(F("Mode: [M]")); break;
             case '1': case '2': case '3': case '4':
             case '5': case '6': case '7': case '8':
-                gearMode = 4; // Переключаем в Manual
+                gearMode = 4; // Switch to Manual
                 currentGear = c - '0';
-                Serial.print(F("Передача: M")); Serial.println(currentGear);
+                Serial.print(F("Gear: M")); Serial.println(currentGear);
                 break;
             case 'a': case 'A':
                 accBars = (accBars + 1) % 6;
-                Serial.print(F("ACC ступень: ")); Serial.println(accBars);
+                Serial.print(F("ACC stage: ")); Serial.println(accBars);
                 break;
             case 't': case 'T':
                 sweepMode = !sweepMode;
-                Serial.print(F("Авто-Sweep: ")); Serial.println(sweepMode ? F("ВКЛ") : F("ВЫКЛ"));
+                Serial.print(F("Auto-Sweep: ")); Serial.println(sweepMode ? F("ON") : F("OFF"));
                 break;
         }
     }
 
-    // 2. Логика авто-sweep для демонстрации шифтлайта
+    // 2. Auto-sweep logic for shift-light demonstration
     if (sweepMode && (now - lastSweep >= 50)) {
         lastSweep = now;
         static int sweepDir = 100;
@@ -243,15 +243,15 @@ void loop() {
         if (targetRpm <= 800)  { sweepDir = 100; }
         speedKmh = targetRpm / 50;
 
-        // Автоматический шифтлайт по оборотам:
-        if (targetRpm >= 6200)      accBars = 5; // стробоскоп
+        // Automatic shift-light by RPM:
+        if (targetRpm >= 6200)      accBars = 5; // strobe
         else if (targetRpm >= 6000) accBars = 3;
         else if (targetRpm >= 5500) accBars = 2;
         else if (targetRpm >= 5000) accBars = 1;
         else                        accBars = 0;
     }
 
-    // 3. Отправка быстрых кадров (каждые 100 мс)
+    // 3. Send fast frames (every 100 ms)
     if (now - last100ms >= 100) {
         last100ms = now;
         sendIgnitionStatus();
@@ -260,7 +260,7 @@ void loop() {
         sendGearSelection(gearMode, currentGear);
     }
 
-    // 4. Отправка медленных кадров (каждые 200 мс) и мигание стробоскопа
+    // 4. Send slow frames (every 200 ms) and strobe toggle
     if (now - last200ms >= 200) {
         last200ms = now;
         accBlinkState = !accBlinkState;

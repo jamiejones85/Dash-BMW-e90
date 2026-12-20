@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -270,9 +270,9 @@
   function t(k) { return T[lang][k]; }
 
   // ------------------------------------------------------------ canvases --
-  // Логическая сетка — оценка (см. noteGrid). LOW/HIGH: SP-Daten делит
-  // щитки PL2 на «крупный» и «мелкий» растр; абсолютное число точек не
-  // подтверждено, поэтому PX меняется обратно сетке при том же размере окна.
+  // The logical grid is an estimate (see noteGrid). LOW/HIGH: SP-Daten splits
+  // PL2 clusters into "coarse" and "fine" pitches; the exact dot count is not
+  // confirmed, so PX scales inversely with the grid for the same window size.
   var PROFILES = {
     HIGH: { upperW: 108, upperH: 28, lowerW: 108, lowerH: 64, accW: 108, accH: 58, px: 5 },
     LOW:  { upperW: 69,  upperH: 18, lowerW: 69,  lowerH: 41, accW: 69,  accH: 29, px: 8 }
@@ -302,12 +302,12 @@
   }
 
   // ---------------------------------------------------------------- fonts --
-  // Векторный дот-матричный шрифт. Глиф — ломаные на сетке 4×6 условных
-  // единиц; растеризуются штампом t×t точек вдоль отрезков (Брезенхем), так
-  // что у любого размера ровно такая толщина штриха, как на реальном экране
-  // (2 точки у цифр значений, 3 у крупной передачи), а не растянутый 5×7.
-  // Точка вида [x, y, dx, dy]: dx/dy — сдвиг в «шагах фаски» (1 точка при
-  // t<=2, 2 точки при t>=3) — этим делаются срезанные углы, как на фото.
+  // Vector dot-matrix font. Each glyph is a set of polylines on a 4×6 virtual
+  // grid, rasterized with a t×t dot stamp along segments (Bresenham) so every
+  // size keeps the exact stroke weight seen on the real display (2 dots for
+  // value digits, 3 for the large gear) instead of a stretched 5×7 bitmap.
+  // A point [x, y, dx, dy] uses dx/dy as a chamfer step offset (1 dot for
+  // t<=2, 2 dots for t>=3) to produce the chamfered corners seen in photos.
   function L() { return Array.prototype.slice.call(arguments); }
   function box(x0, y0, x1, y1) {
     return [[x0, y0, 1, 0], [x1, y0, -1, 0], [x1, y0, 0, 1], [x1, y1, 0, -1],
@@ -383,7 +383,7 @@
     return { w: W, h: H, rows: grid };
   }
 
-  // Мелкий шрифт единиц измерения (km, °C, V, L, km/h) — штрих 1 точка.
+  // Small unit font (km, °C, V, L, km/h) — 1-dot stroke.
   var SMALL = {
     '0': ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
     '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
@@ -461,10 +461,10 @@
   };
 
   // ---------------------------------------------------------------- icons --
-  // Перерисованы по фото реальных экранов (крупные кропы снимков щитка):
-  // термометр ОЖ с тремя рисками над волнами, маслёнка с крышкой, носиком
-  // и каплей над волной, аккумулятор с клеммами и «− +», сплошной
-  // треугольник с вырезанным «!». Не извлечены из ПЗУ.
+  // Redrawn from photos of real displays (close-up crops of cluster shots):
+  // coolant thermometer with three ticks above waves, oil can with cap, spout
+  // and drop above a wave, battery with terminals and "− +", solid triangle
+  // with a cut-out "!". Not extracted from ROM.
   var ICONS = {
     coolant: [
       '........#####.....',
@@ -553,10 +553,10 @@
   }
 
   // ------------------------------------------------------------ parameters --
-  // Доступность — по docs/DISPLAYABLE_PARAMETERS.md: ram — адрес значения в
-  // прошивке найден; bus — сообщение адресовано приборке (DBC), распаковщик
-  // не найден; own — величину считает/меряет сама приборка; none — на шину
-  // приборки не попадает.
+  // Availability per docs/DISPLAYABLE_PARAMETERS.md: ram — value address found
+  // in firmware; bus — message addressed to the cluster (DBC), parser not yet
+  // found; own — computed/measured by the cluster itself; none — never reaches
+  // the cluster bus.
   var PARAMS = {
     coolant: { icon: 'coolant', value: '90', unit: '°C', av: 'ram', ref: '413A' },
     oil:     { icon: 'oil', value: '105', unit: '°C', av: 'bus', ref: '0x1D0 B1' },
@@ -588,7 +588,7 @@
   // ------------------------------------------------------------ rendering --
   function clear(ctx, w, h) { ctx.clearRect(0, 0, w * PX, h * PX); }
 
-  // Значение крупным шрифтом + единица мелким, по нижней линии.
+  // Large value + small unit aligned to the bottom baseline.
   function valueUnitW(v, unit, F) {
     return textW(v, F.med) + (unit ? 2 + textW(unit, F.small) : 0);
   }
@@ -644,13 +644,13 @@
   function drawLower() {
     var W = P.lowerW, H = P.lowerH, F = FONTS[state.panel], low = state.panel === 'LOW';
     clear(lowerCtx, W, H);
-    // Цифра — как в прошивке: таблица " 1234567", вне 1..7 — пробел (без патча).
+    // Digit matches firmware: table " 1234567", outside 1..7 is a space (unpatched).
     var g = state.gearNum, limit = state.patch8 ? 8 : 7;
     var mode = state.mode, n = g >= 1 && g <= limit ? String(g) : '', label = mode;
     var top = low ? 1 : 2, gearH = F.big.h;
 
     if (state.style === 'A') {
-      // Сток (наблюдение владельца): S показывается как "DS", номер — только в M.
+      // Stock (owner observation): S is displayed as "DS", number shown only in M.
       label = mode === 'M' ? 'M' + n : mode === 'S' ? 'DS' : mode;
       var gw = textW(label, F.boxed), pad = low ? 2 : 3;
       var bw = gw + pad * 2 + 2, bh = F.boxed.h + pad * 2 + 2;
@@ -678,7 +678,7 @@
       drawIcon(lowerCtx, 'warn', W - iconW('warn') - (low ? 2 : 6), top + Math.round((gearH - iconH('warn')) / 2));
     }
 
-    // Строка параметра: значок слева, значение справа (как на фото щитка).
+    // Parameter row: icon on the left, value on the right (as in cluster photos).
     var key = state.lower;
     var midTop = top + gearH + (low ? 2 : 3), midH = low ? 13 : 13;
     if (key !== 'none') {
@@ -688,7 +688,7 @@
       if (p.icon) drawIcon(lowerCtx, p.icon, 3, midTop + Math.round((midH - iconH(p.icon)) / 2));
     }
 
-    // Линия «_km____» и пробег/суточный — от нижнего края.
+    // "_km____" divider line and odometer/trip readout at the bottom edge.
     var odoF = low ? F.small : F.med;
     var odoY = H - fontH(odoF) - 1;
     var lineY = odoY - 2;
@@ -714,9 +714,9 @@
     }
   }
 
-  // ACC-узел — не точечная матрица, а лампы за подложкой с рисунком
-  // (подтверждено владельцем): машинка, две боковые линии «дороги» и
-  // 4 раздельные полоски между ними. Каждая группа — своя лампа.
+  // The ACC unit is not a dot matrix, but lamps behind a printed backplate
+  // (confirmed by owner): car icon, two side "road" lines, and 4 separate bars
+  // between them. Each group has its own lamp.
   var LAMP = '#ffa21a', LAMP_RED = '#ff3b1a', LAMP_OFF = 'rgba(255,162,26,0.10)';
   function drawAcc(bars, all) {
     var W = P.accW, H = P.accH, cx = W / 2;
@@ -734,7 +734,7 @@
       accCtx.fillRect(Math.round(cx + off) * PX, y * PX, edge * PX, PX);
     }
 
-    // Полоски: №0 — верхняя (узкая), №3 — нижняя (широкая); горят снизу вверх.
+    // Bars: #0 is top (narrow), #3 is bottom (wide); they light bottom-up.
     var n = 4, rowH = 4, gap = 5, inner = 8;
     var first = bot - n * rowH - (n - 1) * gap;
     for (var i = 0; i < n; i++) {

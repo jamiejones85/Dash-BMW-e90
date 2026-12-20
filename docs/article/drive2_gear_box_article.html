@@ -1,148 +1,148 @@
-В комментариях к прошлому посту про отрыгнувшую помпу внимательные читатели подметили интересную деталь на фото спидометра: «А что это у тебя за квадратик вокруг буквы передачи?».
+In the comments on my previous post about the failed water pump, sharp-eyed readers spotted an interesting detail in the speedometer photo: "What is that little square around your gear letter?"
 
-Я тогда пошутил, что если комментарий наберет лайки, выкачу отдельный подробный пост. Обещал? Выкатываю. Тем более тема оказалась куда глубже, чем кажется на первый взгляд, и вокруг неё в интернете наплодилось приличное количество мифов.
+I joked back then that if the comment got enough likes, I'd write a separate deep-dive post. Promised? Here it is. Besides, the topic turned out to be much deeper than it looks at first glance, and a fair number of myths have grown up around it online.
 
 <cut/>
 
-<i>[СЮДА ФОТО 1: Фото твоего спидометра с буквой [D] в рамке]</i>
+<i>[INSERT PHOTO 1: Photo of your speedometer showing [D] inside a frame]</i>
 
-<b>В чем суть интриги</b>
+<b>What's the mystery?</b>
 
-На E90 (а также E87, E92, E93 и E89 Z4) экранчик внутри спидометра умеет отображать режим коробки передач двумя способами:
-1. Обычная буква: P, R, N, D
-2. Буква в аккуратной рамке: [P], [R], [N], [D]
+On the E90 (as well as the E87, E92, E93, and E89 Z4), the small display inside the speedometer can show the gearbox mode in two ways:
+1. Plain letter: P, R, N, D
+2. Letter inside a neat frame: [P], [R], [N], [D]
 
-Если погуглить тему на наших и зарубежных форумах (Bimmerpost, E90post), то обычно натыкаешься на четыре версии:
+If you search domestic and international forums (Bimmerpost, E90post), you usually run into four theories:
 
-* <b>Версия 1:</b> «Это кодируется за 5 минут в NCS Expert параметром SPA_IST_GANG_ENABLE».
-* <b>Версия 2:</b> «Рамка появляется, только если на машине физически стоит робот DKG или это М3 (якобы сам блок коробки шлет такой сигнал в шину)».
-* <b>Версия 3:</b> «Рамка пошла на рестайлинге (LCI) последних годов выпуска».
-* <b>Версия 4:</b> «Это просто разный софт, можно взять любую приборку High и прошить через WinKFP».
+* <b>Theory 1:</b> "You can code it in 5 minutes with NCS Expert using the SPA_IST_GANG_ENABLE parameter."
+* <b>Theory 2:</b> "The frame only appears if the car physically has a DKG dual-clutch gearbox or is an M3 (supposedly the transmission module itself sends that signal on the bus)."
+* <b>Theory 3:</b> "The frame was introduced on the late-model facelift (LCI)."
+* <b>Theory 4:</b> "It's just different software — you can take any High cluster and flash it with WinKFP."
 
-Все четыре версии оказались мифами. Ниже расскажу, как устроены приборки на самом деле, почему кодирование бессильно и как я докопался до истины вплоть до дизассемблирования заводской микропрограммы.
+All four theories turned out to be myths. Below I'll explain how these clusters actually work, why coding is powerless here, and how I dug down to the truth all the way to disassembling the factory firmware.
 
-<b>Какие вообще приборки бывают на E90 и при чем тут круиз и масло?</b>
+<b>What clusters even exist on the E90, and what do cruise control and oil temp have to do with it?</b>
 
-Чтобы не гадать по форумным байкам, я поднял оригинальную заводскую обучающую документацию BMW (Display and Control Concepts E90) и базы SP-Daten (пакет E89).
+Instead of guessing from forum folklore, I pulled the original factory BMW training documentation (Display and Control Concepts E90) and the SP-Daten databases (E89 package).
 
-В семействе E8x/E9x приборные панели делятся на несколько принципиально разных уровней:
+Within the E8x/E9x family, instrument clusters are split into several fundamentally different tiers:
 
-<b>1. Low / Basic (в диагностике KOMB87)</b>
-Базовая приборка для 4-цилиндровых моторов (318i, 320i, 320d). У неё монохромный LCD с крупным зерном (разрешение сетки 0.5 pitch), простые матовые шкалы без колец и нет круизного кольца по ободу. В правом колодце под тахометром у неё всегда стрелочный эконометр (мгновенный расход в л/100 км).
+<b>1. Low / Basic (KOMB87 in diagnostics)</b>
+The base cluster for 4-cylinder engines (318i, 320i, 320d). It has a coarse monochrome LCD (0.5 pitch grid resolution), plain matte dials without rings, and no cruise-control ring around the perimeter. In the right dial below the tachometer it always has an analog econometer (instantaneous fuel consumption in L/100 km).
 
-<b>2. High (в базах HKOML2 или E9XHIGH)</b>
-«Высокая» приборка для 6-цилиндровых атмосферных машин (325i, 328i, 330i на механике или обычном автомате ZF 6HP). У неё экран с высоким разрешением (0.32 pitch, пиксели заметно мельче), хромированные кольца колодцев, а по внешнему радиусу спидометра может быть кольцевая шкала круиз-контроля с отдельным шаговым моторчиком (для обычного круиза или активного радара ACC). 
-Под тахометром у обычной High приборки тоже находится расходомер, а передачу она выводит строго обычной буквой: <b>D</b> без рамки.
+<b>2. High (HKOML2 or E9XHIGH in the databases)</b>
+The "High" cluster for naturally aspirated 6-cylinder cars (325i, 328i, 330i with manual or regular ZF 6HP automatic). It has a high-resolution screen (0.32 pitch, noticeably finer pixels), chrome rings around the dials, and along the outer radius of the speedometer it may have a cruise-control ring scale driven by a separate stepper motor (for regular cruise or ACC active radar). 
+Below the tachometer, a standard High cluster also has the fuel-economy gauge, and it strictly displays the gear as a plain letter: <b>D</b> without a frame.
 
-<b>3. High под DKG (в базах DKOML2 или PL2-DKG)</b>
-Спец-версия приборки High, разработанная инженерами Siemens VDO специально под машины с 7-ступенчатым роботом с двумя сцеплениями DKG (заводская опция <b>2TC</b> «Спортивная АКПП с двумя сцеплениями») и M Drivelogic (опция <b>2MK</b>). 
-Такие приборки с завода шли на купе и кабриолеты E92/E93 335i DKG, родстеры E89 Z4 sDrive35i / 35is DKG и M3.
-У бензиновых турбо-версий 335i в правом колодце вместо расходомера находится стрелочный <b>указатель температуры моторного масла</b> (до 150 градусов). И именно в эту модификацию приборки завод BMW заложил графический рендер рамки вокруг буквы передачи!
+<b>3. High for DKG (DKOML2 or PL2-DKG in the databases)</b>
+A special version of the High cluster developed by Siemens VDO engineers specifically for cars with the 7-speed dual-clutch DKG gearbox (factory option <b>2TC</b> "Sport automatic transmission with dual clutch") and M Drivelogic (option <b>2MK</b>). 
+From the factory, these clusters went into E92/E93 335i DKG coupes and convertibles, E89 Z4 sDrive35i / 35is DKG roadsters, and the M3.
+On turbocharged petrol 335i versions, the right dial under the tachometer houses an analog <b>engine oil temperature gauge</b> (up to 150 degrees) instead of the econometer. And this exact cluster variant is where BMW put the graphical renderer for the frame around the gear letter!
 
-<i>[СЮДА ФОТО 2: Скриншоты из DDE/DME SA-option Helper, показывающие HKOML2 и DKOML2 с опцией 2TC]</i>
+<i>[INSERT PHOTO 2: Screenshots from DDE/DME SA-option Helper showing HKOML2 and DKOML2 with option 2TC]</i>
 
-<b>Разрушаем популярные мифы</b>
+<b>Debunking the popular myths</b>
 
-<b>Миф про рестайлинг (LCI):</b>
-Многие уверены, что квадратик пошел на рестайле. Это не так. Обе ветки приборок (HKOML2 и DKOML2) параллельно выпускались с 2008 по 2012 год. Если купить приборку от рестайлинговой 325i LCI 2011 года, там будет стоять HKOML2, и никакого квадратика вы не увидите. А на дорестайловой 335i DKG 2008 года квадратик будет.
+<b>The facelift (LCI) myth:</b>
+Many people are convinced the square came with the facelift. That's not true. Both cluster branches (HKOML2 and DKOML2) were produced in parallel from 2008 to 2012. If you buy a cluster from a 2011 facelift 325i LCI, it will be an HKOML2 and you won't see any square. Meanwhile, a pre-LCI 2008 335i DKG will have the square.
 
-<b>Миф про саму коробку передач:</b>
-Главное заблуждение: «Если у меня обычный гидротрансформаторный автомат, рамки не будет, ведь у меня не робот DKG». 
-У меня на машине стоит самая обычная 6-ступенчатая коробка ZF 6HP19 (а у кого-то и GM 6L45). И рамка отлично отрисовывается! Сигнал на отрисовку квадратика дает не физическая коробка, а логика самой приборки.
+<b>The gearbox myth:</b>
+The biggest misconception: "If I have a regular torque-converter automatic, there won't be a frame because I don't have a DKG." 
+My car has a completely ordinary 6-speed ZF 6HP19 (and some cars have the GM 6L45). And the frame renders perfectly! The signal to draw the square comes not from the physical transmission, but from the cluster's own logic.
 
-Откуда тогда квадратик у обычных машин? Всё просто: большинство владельцев ставят приборки High в качестве ретрофита, покупая их на разборках или польском Allegro. 
-Если разборщик снял приборку с обычной 325i/330i на ZF 6HP - вы получаете приборку HKOML2 с обычной буквой <b>D</b>.
-А если приборка была снята с 335i DKG или Z4 DKG - вы получаете DKOML2 с той самой рамкой <b>[D]</b>!
+So how do ordinary cars end up with the square? Simple: most owners retrofit a High cluster bought from a breaker yard or Polish Allegro. 
+If the seller pulled it from a regular 325i/330i with ZF 6HP, you get an HKOML2 cluster with a plain letter <b>D</b>.
+If the cluster was pulled from a 335i DKG or Z4 DKG, you get a DKOML2 with that very frame <b>[D]</b>!
 
-<b>Шаг 1. Проверяем кодирование (NCS Expert)</b>
+<b>Step 1. Checking coding (NCS Expert)</b>
 
-Первым делом я решил проверить: а вдруг рамку всё же можно активировать на обычной приборке HKOML2 кодированием?
+First I decided to check: could the frame actually be enabled on an ordinary HKOML2 cluster via coding?
 
-Взял свою DKOML2 (с рамкой) и приборку HKOML2 (без рамки). Слил полные дампы NETTODAT через NCS Dummy и сравнил байт в байт.
-Результат: параметры <i>SPA_IST_GANG_ENABLE</i> и <i>GETRIEBE_ART</i> побитово идентичны. Из 310 параметров кодирования между приборками различаются всего 16, и ни один из них не имеет ни малейшего отношения к рендеру дисплея. 
+I took my DKOML2 (with frame) and an HKOML2 cluster (without frame), read full NETTODAT dumps with NCS Dummy, and compared them byte for byte.
+Result: the <i>SPA_IST_GANG_ENABLE</i> and <i>GETRIEBE_ART</i> parameters are bit-for-bit identical. Out of 310 coding parameters, only 16 differ between the clusters, and not a single one has anything to do with display rendering. 
 
-Кодированием через NCS Expert включить или выключить рамку невозможно в принципе.
+It is fundamentally impossible to turn the frame on or off by coding in NCS Expert.
 
-<b>Шаг 2. Вскрытие приборок и процессор</b>
+<b>Step 2. Opening the clusters and checking the MCU</b>
 
-Раз кодирование отпало, я разобрал обе приборки до текстолита, чтобы взглянуть на процессор.
+Once coding was ruled out, I disassembled both clusters down to the PCB to look at the processor.
 
-<i>[СЮДА ФОТО 3: Файл 2026-10-03 12.00.51.jpg - плата приборки целиком]</i>
+<i>[INSERT PHOTO 3: File 2026-10-03 12.00.51.jpg - full cluster PCB]</i>
 
-На обеих платах запаян абсолютно одинаковый микроконтроллер: <b>Fujitsu/Spansion MB90F395HA</b> (ядро F2MC-16LX, 512 КБ флеша, 30 КБ ОЗУ). Отличаются только номера партий выпуска. То есть физически дисплей и процессор на обеих приборках способны рисовать абсолютно любую графику. Разница зашита в микропрограмме.
+Both boards carry the exact same microcontroller: <b>Fujitsu/Spansion MB90F395HA</b> (F2MC-16LX core, 512 KB flash, 30 KB RAM). Only the manufacturing lot numbers differ. So physically, the display and processor on both clusters are capable of drawing the exact same graphics. The difference is baked into the firmware.
 
-А вот на самом процессоре приборки с рамкой обнаружился интереснейший сюрприз: прямо на пластиковом корпусе микросхемы заводским лазером выжжена маркировка:
+And right on the processor of the framed cluster, there was a fascinating surprise: factory laser-etched straight onto the plastic chip package was the marking:
 <b>PL2-DKG E89</b>!
 
-<i>[СЮДА ФОТО 4: Файл 2026-10-03 12.01.21.jpg - макроснимок процессора с надписью PL2-DKG E89]</i>
+<i>[INSERT PHOTO 4: File 2026-10-03 12.01.21.jpg - macro shot of the MCU with the PL2-DKG E89 marking]</i>
 
-<b>Шаг 3. Дебри прошивки: находим код, рисующий рамку</b>
+<b>Step 3. Deep in the firmware: finding the code that draws the frame</b>
 
-Прямое побайтовое сравнение дампов прошивок (.0pa из SP-Daten) ничего не дает: под каждый каталожный номер прошивка компилировалась отдельно, из-за сдвига адресов там различается до 80% байт.
+Comparing raw firmware dumps (.0pa files from SP-Daten) byte by byte gets you nowhere: each part number was compiled separately, so address shifts make up to 80% of bytes differ.
 
-Пришлось писать свой дизассемблер на Python под экзотическую архитектуру Fujitsu F2MC-16LX и анализировать граф вызовов функций.
+I had to write my own Python disassembler for the exotic Fujitsu F2MC-16LX architecture and analyze the function call graph.
 
-И разгадка нашлась не в коде, а в области таблиц данных!
+And the answer turned up not in code, but in a data table!
 
-В прошивке DKOML2 по адресу <i>0xF83C60</i> прямо перед таблицей символов передач (<i>" 1234567 PRPN NND SM C"</i>) лежит 4-байтовая табличка атрибутов: <b>01 02 01 01</b>. В прошивке HKOML2 на этом месте забиты нули: <i>00 00 00 FF</i>.
+In DKOML2 firmware at address <i>0xF83C60</i>, right before the gear character table (<i>" 1234567 PRPN NND SM C"</i>), sits a tiny 4-byte attribute table: <b>01 02 01 01</b>. In HKOML2 firmware, that spot is zeroed out: <i>00 00 00 FF</i>.
 
-Цепочка отрисовки на экране выглядит так:
-1. Приборка ловит из CAN-шины пакет от коробки <i>0x1D2</i>.
-2. Функция чтения берет статус и заглядывает в ту самую таблицу атрибутов по индексу:
-   - 0 = просто символ без рамки
-   - 1 = символ + сплошная рамка
-   - 2 = символ + мигающая рамка (период 50 тиков)
-3. При атрибуте 1 или 2 функция отрисовки <i>0xFE616F</i> вызывает графические подпрограммы <i>0xFDBE94</i> и <i>0xFDBED7</i>.
-4. Эти подпрограммы вычисляют координаты окна и чертят на матрице ровно две горизонтальные и две вертикальные линии вокруг символа передачи. Вот он, наш квадратик!
+The rendering chain on screen looks like this:
+1. The cluster receives CAN message <i>0x1D2</i> from the transmission.
+2. The reader function takes the status and indexes into that attribute table:
+   - 0 = plain character without a frame
+   - 1 = character + solid frame
+   - 2 = character + blinking frame (50-tick period)
+3. For attribute 1 or 2, the drawing function <i>0xFE616F</i> calls the graphics subroutines <i>0xFDBE94</i> and <i>0xFDBED7</i>.
+4. Those subroutines calculate the box coordinates and draw exactly two horizontal and two vertical lines on the matrix around the gear character. That's our little square!
 
-У приборок HKOML2 этой таблицы атрибутов нет вовсе, вычисление атрибута отсутствует, и ветка рисования рамки никогда не вызывается.
+HKOML2 clusters do not have this attribute table at all, the attribute lookup is absent, and the frame-drawing branch is never called.
 
-<b>А можно просто прошить HKOML2 прошивкой от DKOML2 через WinKFP?</b>
+<b>Can you just flash HKOML2 with DKOML2 firmware using WinKFP?</b>
 
-Логичная мысль: раз контроллер один и тот же, давайте зальем .0pa файл от DKOML2 в обычную приборку!
+Logical thought: since the microcontroller is identical, let's flash the DKOML2 .0pa file onto a regular cluster!
 
-Увы, сделать это не выйдет, и вот почему:
+Unfortunately, that won't work, and here's why:
 
-<b>1. Разная архитектура банков памяти (Low Bank vs Upper Banks):</b>
-Память MB90F395HA разбита на нижний банк (<i>0x000000–0x00EFEF</i>, где живет базовый загрузчик/бутлоадер и векторы прерываний) и верхние банки приложения (<i>0xF80000+</i>).
-У DKOML2 и HKOML2 принципиально разные загрузчики и таблицы распределения ОЗУ. В файлах обновлений WinKFP для HKOML2 нижний банк вообще не поставляется отдельно.
+<b>1. Different memory bank architecture (Low Bank vs Upper Banks):</b>
+MB90F395HA memory is split into a low bank (<i>0x000000–0x00EFEF</i>, where the base bootloader and interrupt vectors live) and upper application banks (<i>0xF80000+</i>).
+DKOML2 and HKOML2 have fundamentally different bootloaders and RAM layout tables. In WinKFP update files for HKOML2, the low bank is not supplied separately at all.
 
-<b>2. Защита по железу (HW-NR и Zusbauvorschrift):</b>
-Если открыть файл аппаратной истории <i>HWH</i> в SP-Daten, можно увидеть четкое парное деление номеров железа:
-* 9242396 (HKOML2) и <b>9242397 (DKOML2)</b>
-* 9280355 (HKOML2) и <b>9280356 (DKOML2)</b>
-* 9283869 (HKOML2) и <b>9283870 (DKOML2)</b>
-* 9316169 (HKOML2) и <b>9316170 (DKOML2)</b>
+<b>2. Hardware protection (HW-NR and Zusbauvorschrift):</b>
+If you open the hardware history file <i>HWH</i> in SP-Daten, you can see a clean paired split of hardware numbers:
+* 9242396 (HKOML2) and <b>9242397 (DKOML2)</b>
+* 9280355 (HKOML2) and <b>9280356 (DKOML2)</b>
+* 9283869 (HKOML2) and <b>9283870 (DKOML2)</b>
+* 9316169 (HKOML2) and <b>9316170 (DKOML2)</b>
 
-WinKFP жестко контролирует соответствие аппаратного номера (HW-NR) и номера программы. Попытка залить чужой софт будет отсечена программой, а если обойти проверку программатором на столе - приборка просто превратится в кирпич, так как родной бутлоадер не сможет запустить чужую структуру кода.
+WinKFP strictly enforces matching between the hardware number (HW-NR) and software number. Any attempt to flash foreign software is rejected by the tool, and if you bypass the check with a bench programmer, the cluster simply bricks because the native bootloader cannot launch a foreign code layout.
 
-<b>Как найти приборку с квадратиком на разборке: артикулы OEM</b>
+<b>How to find a cluster with the square at a breaker yard: OEM part numbers</b>
 
-Смотреть на маркировку процессора внутри корпуса при покупке нереально - никто на разборке не даст вам вскрывать приборную панель до винтика.
+Checking the MCU marking inside the housing before buying is unrealistic — no breaker yard will let you tear a cluster down to the screws.
 
-Но на задней крышке всегда наклеен белый заводской стикер BMW с 7-значным номером ZB-NR (последние 7 цифр оригинального 11-значного артикула <i>62 10 x xxx xxx</i>).
+However, the rear cover always has a white factory BMW sticker with the 7-digit ZB-NR number (the last 7 digits of the full 11-digit part number <i>62 10 x xxx xxx</i>).
 
-Вот список подтвержденных номеров приборок семейств DKOML2 (под DKG с рамкой, шкала в км/ч или милях), которые можно искать по RealOEM или на вторичке:
+Here is a list of confirmed DKOML2 family cluster part numbers (for DKG with the frame, in km/h or mph) that you can search on RealOEM or the used market:
 
-<b>Дорестайл и переходные:</b>
+<b>Pre-LCI and transitional:</b>
 * 62109196752 / 62109203576
 * 62109213302 / 62109213304 / 62109213305
 * 62109221002 / 62109232476 / 62109232478
 
-<b>Рестайлинг (LCI):</b>
+<b>Facelift (LCI):</b>
 * 62109242382 / 62109242384
 * 62109280346 / 62109280348
 * 62109283852 / 62109283855
 * 62109316158 / 62109316164
 * 62109347664 / 62109347665 / 62109347670
 
-Если на стикере приборки красуется один из этих номеров - внутри живет прошивка DKOML2. Ставите её на любую E90/E87, обнуляете VIN с пробегом (стирание EEPROM 35080/160D0WT), кодируете под свою комплектацию, и у вас на обычном автомате появляется та самая заводская рамка вокруг буквы передачи.
+If the cluster sticker shows one of these numbers, DKOML2 firmware lives inside. Fit it to any E90/E87, virginize the VIN and mileage (erasing the 35080/160D0WT EEPROM), code it for your car's options, and you get that factory frame around the gear letter on a regular automatic.
 
-<b>Итог</b>
+<b>Bottom line</b>
 
-1. Рамка вокруг буквы передачи - это не фича конкретной коробки под капотом, а свойство заводской прошивки и структуры данных приборок <b>DKOML2 (PL2-DKG)</b>.
-2. Включить её кодированием через NCS Expert нельзя - в обычной HKOML2 нет таблицы отрисовки.
-3. Прошить обычную приборку софтом от DKOML2 не выйдет из-за разницы в загрузчиках и аппаратной части.
-4. Единственный рабочий способ получить квадратик на обычной машине - установить приборку High от 335i DKG или Z4 DKG по приведенным выше номерам.
+1. The frame around the gear letter is not a feature of a specific gearbox under the hood — it is a property of the factory firmware and data structure of <b>DKOML2 (PL2-DKG)</b> clusters.
+2. You cannot enable it by coding with NCS Expert — a regular HKOML2 lacks the rendering table.
+3. Flashing a regular cluster with DKOML2 software won't work because of bootloader and hardware differences.
+4. The only working way to get the square on a regular car is to install a High cluster from a 335i DKG or Z4 DKG using the part numbers listed above.
 
-А какая приборка стоит у вас? Простая буква или в квадратике? Делитесь в комментариях номерами и наблюдениями!
+Which cluster do you have? Plain letter or in a square? Share your part numbers and observations in the comments!

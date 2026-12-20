@@ -14,22 +14,22 @@ static void test_coolant_threshold() {
 }
 
 static void test_atf_threshold() {
-  // ZF 6HP19: рабочий диапазон 60..90, тревога выше 130.
+  // ZF 6HP19: operating range 60..90, alert above 130.
   TEST_ASSERT_EQUAL(Alert::None, alerts::evaluate(0, false, 129, true));
   TEST_ASSERT_EQUAL(Alert::AtfHot, alerts::evaluate(0, false, 130, true));
 }
 
 static void test_coolant_beats_atf() {
-  // Перегрев двигателя важнее перегрева коробки.
+  // Engine overheat takes priority over gearbox overheat.
   TEST_ASSERT_EQUAL(Alert::CoolantHot, alerts::evaluate(120, true, 150, true));
 }
 
 static void test_no_alert_when_data_invalid() {
-  // Датчик молчит — нельзя пугать водителя мусором.
+  // Sensor is silent — do not alarm the driver with garbage.
   TEST_ASSERT_EQUAL(Alert::None, alerts::evaluate(150, false, 200, false));
 }
 
-// --- Button (пока не используется в сборке, оставлено под расширение) ---
+// --- Button (not yet used in the build, kept for expansion) ---
 
 static void test_click_requires_debounce() {
   Button b;

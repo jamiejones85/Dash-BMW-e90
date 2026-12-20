@@ -1,194 +1,199 @@
-# Магнитола RAD2: почему не кодируется через D-CAN
+# RAD2 Radio: Why It Won't Code Over D-CAN
 
-Тема соседняя с основным проектом — здесь про кодирование головного
-устройства, а не про наш прибор. Лежит в этом репозитории, потому что
-собрано теми же инструментами и по тем же данным.
+This topic is adjacent to the main project — it is about coding the head unit,
+not about our device. It lives in this repository because it was gathered with
+the same tools and from the same data.
 
-**Блок:** BMW Radio Professional CD, `6512 9258170-01`, `BMWRCD 202-35`,
-Bluetooth, Чехия, 04/2011. Машина: E90 318i 2011 LCI.
+**Module:** BMW Radio Professional CD, `6512 9258170-01`, `BMWRCD 202-35`,
+Bluetooth, Czech Republic, 04/2011. Car: E90 318i 2011 LCI.
 
-**Симптом:** `SG_CODIEREN` и даже `CODIERDATEN_LESEN` в NCS Expert падают с
-«ошибка CABD! смотри CABI.ERR und ERROR.LOG». Считается, что блок кодируется
-только через ICOM.
+**Symptom:** `SG_CODIEREN` and even `CODIERDATEN_LESEN` in NCS Expert fail with
+"CABD error! see `CABI.ERR und ERROR.LOG`". It is commonly believed the unit
+can only be coded over ICOM.
 
 ---
 
-## ⚠️ Поправка: причина ошибки другая
+## ⚠️ Correction: The Cause of the Error Is Different
 
-Изначальный диагноз в этом документе — «CABD не находит `RAD2.C34`» — **был
-неверным**. Реальный текст ошибки, полученный позже:
+The original diagnosis in this document — "CABD cannot find `RAD2.C34`" —
+**was wrong**. The actual error text obtained later:
 
 ```
 COAPI-2020: SG antwortet nicht
 IFH-0009: SG nicht angeschlossen oder meldet sich nicht   RAD2
 ```
 
-`SG antwortet nicht` — «блок не отвечает». `IFH-0009` — ошибка обработчика
-интерфейса EDIABAS, означающая, что ответа от блока не пришло вовсе.
+`SG antwortet nicht` — "control unit does not respond". `IFH-0009` — an
+EDIABAS interface handler error meaning no response came back from the module
+at all.
 
-То есть это **отказ связи, а не разбора данных**. Строка «Ошибка в CABD» —
-всего лишь обёртка NCS Expert; настоящая причина напечатана под ней. Отсюда
-же объяснение, почему не нашёлся `CABI.ERR`: CABD не дошёл до сборки данных
-и своей ошибки не создавал.
+So this is a **communication failure, not a data-parsing failure**. The
+"Error in CABD" line is just an NCS Expert wrapper; the real cause is printed
+underneath it. This also explains why `CABI.ERR` could not be found: CABD
+never got as far as assembling data and never generated its own error.
 
-Определение семейства `RAD22.C34` ниже остаётся верным и пригодится, когда
-связь заработает, — но причиной этой ошибки оно не было.
+The `RAD22.C34` family identification below remains valid and will come in
+handy once communication works — it just wasn't the cause of this error.
 
-### Рабочая гипотеза
+### Working Hypothesis
 
-Головное устройство на E90 сидит на **K-CAN**, а не на диагностической
-D-CAN, и доступ к нему идёт **через шлюз**. В каталоге SGBD рядом с
-`RAD2.prg` лежит **`RAD2_GW.prg`** — суффикс `GW` почти наверняка означает
-вариант, работающий через шлюз.
+The head unit on the E90 sits on **K-CAN**, not on the diagnostic D-CAN, and
+is accessed **through a gateway**. In the SGBD directory next to `RAD2.prg`
+sits **`RAD2_GW.prg`** — the `GW` suffix almost certainly indicates the
+gateway-routed variant.
 
-NCS Expert использовал `RAD2.PRG`. Если прямой вариант адресует блок так,
-как работает только внутри K-CAN, а `_GW` идёт через шлюз, это ровно та
-разница, которая объясняет «через ICOM работает, через D-CAN нет».
+NCS Expert used `RAD2.PRG`. If the direct variant addresses the module in a
+way that only works inside K-CAN, while `_GW` goes through the gateway, that
+is exactly the difference that explains "works over ICOM, doesn't work over
+D-CAN."
 
-**Не проверено** — требует запуска на машине.
+**Unverified** — requires testing on the car.
 
-### Порядок проверки
+### Verification Procedure
 
-1. **Убедиться, что интерфейс вообще жив.** Tool32, загрузить `KOMB87.prg`,
-   выполнить `IDENT`. Ответил — кабель и EDIABAS исправны, проблема
-   именно в RAD2.
-2. **Попробовать `RAD2_GW.prg`** в Tool32, тот же `IDENT`. Ответил там, где
-   `RAD2.prg` молчит — гипотеза подтверждена, и дальше вопрос лишь в том,
-   чтобы указать этот SGBD в профиле NCS Expert.
-3. Если молчат оба — магнитола в вашей конфигурации по D-CAN недостижима, и
-   ICOM остаётся единственным путём.
+1. **Confirm the interface is alive at all.** In Tool32, load `KOMB87.prg` and
+   run `IDENT`. If it responds, the cable and EDIABAS are fine and the problem
+   is specifically with RAD2.
+2. **Try `RAD2_GW.prg`** in Tool32, same `IDENT` job. If it responds where
+   `RAD2.prg` is silent, the hypothesis is confirmed, and from there it is
+   just a matter of pointing the NCS Expert profile to this SGBD.
+3. If both are silent, the radio is unreachable over D-CAN in your setup, and
+   ICOM remains the only path.
 
-Tool32 здесь удобнее NCS Expert тем, что SGBD выбирается вручную, а не
-берётся из профиля.
+Tool32 is more convenient than NCS Expert here because you select the SGBD
+manually instead of getting it from a profile.
 
-Проверить, что зажигание включено и магнитола не спит, — обязательное
-условие для всех трёх пунктов.
+Make sure the ignition is on and the radio is awake — a prerequisite for all
+three steps.
 
 ---
 
-## Определение семейства данных
+## Coding Data Family Identification
 
-**Блок относится к семейству данных `RAD22`, а не `RAD2`.**
+**The module belongs to the `RAD22` data family, not `RAD2`.**
 
-Трейс `FSW_PSW`, снятый через ICOM, прогнан через парсер данных кодирования
-и сопоставлен со всеми 339 файлами `.Cxx` для кузова E89:
+An `FSW_PSW` trace pulled via ICOM was run through a coding-data parser and
+matched against all 339 `.Cxx` files for the E89 chassis:
 
-| Файл данных | Совпадение с трейсом |
+| Data file | Match with trace |
 |---|---|
 | **`RAD22.C34`** | **81.4 %** |
 | `RAD22.C32` | 73.5 % |
 | `RAD22.C31` | 62.8 % |
 | `RAD22.C33` | 61.9 % |
 | `RAD22.C20` | 43.4 % |
-| `RAD2.C03/04/50/51` | **ниже порога, в кандидаты не попали** |
+| `RAD2.C03/04/50/51` | **below threshold, did not make candidates** |
 
-Из 113 строк трейса 92 совпали с `RAD22.C34` по именам параметров; остальные
-21 — это не параметры, а их значения (`E90_HIFI`, `E81_TOP_HIFI` и подобные),
-которые в трейсе идут отдельными строками.
+Out of 113 lines in the trace, 92 matched `RAD22.C34` by parameter name; the
+remaining 21 are not parameters but their values (`E90_HIFI`, `E81_TOP_HIFI`,
+and similar), which appear on separate lines in the trace.
 
-Иначе говоря: **это `RAD22` с индексом кодирования 34.**
+In other words: **this is `RAD22` with coding index 34.**
 
-### Почему тогда CABD
+### Why CABD, Then
 
-Файлы данных кодирования именуются `<семейство>.C<индекс>`. В каталоге лежат:
+Coding data files are named `<family>.C<index>`. The directory contains:
 
 ```
 RAD2.C03   RAD2.C04   RAD2.C50   RAD2.C51
 RAD22.C20  RAD22.C31  RAD22.C32  RAD22.C33  RAD22.C34
 ```
 
-**`RAD2.C34` не существует.** Если NCS Expert выбирает для этого блока
-семейство `RAD2` (по профилю или по имени SGBD — `RAD2.prg` в каталоге есть,
-а `RAD22.prg` нет), то при индексе 34 он ищет несуществующий файл. CABD не
-может собрать данные и падает.
+**`RAD2.C34` does not exist.** If NCS Expert picks the `RAD2` family for this
+module (from the profile or from the SGBD name — `RAD2.prg` exists in the
+directory, while `RAD22.prg` does not), then at index 34 it looks for a
+nonexistent file. CABD cannot build the data and fails.
 
-### Почему это не про кабель
+### Why It's Not About the Cable
 
-**ICOM против K+DCAN — разница транспорта, а не логики кодирования.** NCS
-Expert работает через EDIABAS, а тот умеет оба интерфейса. Если бы дело было
-в железе, ошибка была бы коммуникационной: нет ответа, таймаут.
+**ICOM vs. K+DCAN is a transport difference, not a coding-logic difference.**
+NCS Expert runs through EDIABAS, which supports both interfaces. If the issue
+were hardware, the error would be a communication error: no response, timeout.
 
-Решающий довод: падает и `CODIERDATEN_LESEN`. Чтение безобидно, блок его не
-запрещает. Значит отказывает не блок, а разбор данных **на компьютере**, до
-всякого обмена с машиной. CABD — компонент ПК.
+The decisive argument: `CODIERDATEN_LESEN` fails too. Reading is harmless and
+the module does not forbid it. So it is not the module rejecting it, it is
+data parsing failing **on the PC**, before any exchange with the car. CABD
+is a PC component.
 
-ICOM «работает» потому, что ISTA-P везёт свои данные и сам выбирает нужное
-семейство.
-
----
-
-## Что проверить на машине
-
-1. **Прочитать `CABI.ERR` и `ERROR.LOG`.** Сообщение прямо на них указывает,
-   и там обычно назван конкретный отсутствующий файл. Это подтвердит или
-   опровергнет диагноз за минуту.
-2. **Прочитать индекс кодирования блока** — job `C_CI_LESEN` через Tool32.
-   Чтение, риска нет. Ожидаемое значение — 34.
-3. **Проверить, какую версию SP-Daten видит NCS Expert.** На диске лежат
-   67.1 и 69.0; `RAD22.C34` найден в 69.0.
-
-Если `C_CI_LESEN` вернёт 34, а NCS Expert ищет `RAD2.C34` — диагноз
-подтверждён, и вопрос сводится к тому, чтобы указать ему семейство `RAD22`.
+ICOM "works" because ISTA-P brings its own data and selects the right family
+automatically.
 
 ---
 
-## Расшифровка индексов кодирования
+## What to Check on the Car
 
-Индексы идут по возрастанию функциональности. Ниже — что добавляет каждый
-следующий относительно предыдущего.
+1. **Read `CABI.ERR` and `ERROR.LOG`.** The message points directly to them,
+   and they usually name the specific missing file. That confirms or refutes
+   the diagnosis in a minute.
+2. **Read the module's coding index** — job `C_CI_LESEN` via Tool32.
+   Read-only, no risk. Expected value is 34.
+3. **Check which SP-Daten version NCS Expert sees.** Both 67.1 and 69.0 are on
+   disk; `RAD22.C34` was found in 69.0.
 
-| Индекс | Опций | Что появляется |
+If `C_CI_LESEN` returns 34 while NCS Expert looks for `RAD2.C34`, the
+diagnosis is confirmed and the issue reduces to pointing it to the `RAD22`
+family.
+
+---
+
+## Breakdown of Coding Indices
+
+Indices progress in order of increasing functionality. Below is what each
+successive index adds relative to the previous one.
+
+| Index | Options | What is added |
 |---|---|---|
-| `RAD2.C03` | 55 | базовый набор |
+| `RAD2.C03` | 55 | base set |
 | `RAD2.C04` | 57 | `M_GROUP`, `USB_RAD2` |
-| `RAD2.C50` | 75 | гонги, `COUNTRYCODE_RADIO_2`, концепция микширования |
-| `RAD2.C51` | 81 | `MCA`, `BASS_MSA`, навигационные уровни |
-| `RAD22.C20` | 70 | маршрутизация звука, лимитеры, `AUX_RAD22` |
-| `RAD22.C31` | 83 | **INBOX-группа**: Bluetooth, распознавание речи, `DAB_INBOX`, микрофон |
-| `RAD22.C32` | 86 | `SECOND_USB`, `RAD22_MDRIVE`, параметры с суффиксом `_32` |
-| `RAD22.C33` | 83 | вариант C32 с суффиксом `_B` вместо `_32` |
+| `RAD2.C50` | 75 | gongs, `COUNTRYCODE_RADIO_2`, mixing concept |
+| `RAD2.C51` | 81 | `MCA`, `BASS_MSA`, navigation levels |
+| `RAD22.C20` | 70 | audio routing, limiters, `AUX_RAD22` |
+| `RAD22.C31` | 83 | **INBOX group**: Bluetooth, voice recognition, `DAB_INBOX`, microphone |
+| `RAD22.C32` | 86 | `SECOND_USB`, `RAD22_MDRIVE`, parameters with `_32` suffix |
+| `RAD22.C33` | 83 | variant of C32 with `_B` suffix instead of `_32` |
 | **`RAD22.C34`** | **94** | `DAB_STANDARD_RAD` (DAB+), `CALL_WAITING_INBOX`, `FADER`, `COLORSWITCH_E84` |
 
-Быстрые признаки принадлежности:
+Quick membership indicators:
 
-| Параметр | Встречается в |
+| Parameter | Appears in |
 |---|---|
 | `BT_MODUL_INBOX_ON_OFF`, `MICROPHONE_INBOX`, `DAB_INBOX` | C31, C32, C33, C34 |
 | `SECOND_USB` | C32, C34 |
-| `DAB_STANDARD_RAD`, `CALL_WAITING_INBOX`, `COLORSWITCH_E84` | **только C34** |
+| `DAB_STANDARD_RAD`, `CALL_WAITING_INBOX`, `COLORSWITCH_E84` | **C34 only** |
 
-В вашем трейсе есть `DAB_STANDARD_RAD = dab_plus`, `CALL_WAITING_INBOX` и
-`SECOND_USB` — то есть однозначно **C34**, самый поздний индекс из
-имеющихся. Что согласуется с датой выпуска 04/2011.
+Your trace contains `DAB_STANDARD_RAD = dab_plus`, `CALL_WAITING_INBOX`, and
+`SECOND_USB` — so it is unambiguously **C34**, the latest index available.
+That matches the 04/2011 manufacture date.
 
 ---
 
-## Про вывод параметров на экран магнитолы
+## Displaying Custom Parameters on the Radio Screen
 
-Ответ тот же, что был по приборке: **магнитола показывает только то, что
-умеет её прошивка**, а кодирование лишь выбирает из готового набора. Вывести
-туда наши значения — температуру масла АКПП, впуск — нельзя без правки
-прошивки.
+The answer is the same as for the instrument cluster: **the radio only shows
+what its firmware knows how to show**, and coding merely selects from a fixed
+set. Showing our values there — ATF temperature, intake temperature — is not
+possible without modifying the firmware.
 
-Штатные пункты (средний расход, забортная) включаются кодированием. В вашем
-трейсе видны кандидаты:
+Factory items (average consumption, ambient temperature) are enabled via
+coding. Candidates visible in your trace:
 
-| Параметр | Текущее значение |
+| Parameter | Current value |
 |---|---|
 | `CAR_COMP_ACTIVE` | `aktiv` |
 | `V_INFO_RAD2` | `nicht_aktiv` |
 | `MY_INFO_RAD2_20` | `nicht_aktiv` |
 
-Что именно за ними стоит — надо смотреть в описании функций; имена
-параметров в SWT-словарях даны без развёрнутых пояснений.
+What exactly sits behind them needs to be checked in the function
+descriptions; parameter names in SWT dictionaries are given without detailed
+explanations.
 
-**Осторожно:** `20.00`-подобные параметры и всё, что меняет уровни и
-лимитеры, — это запись в блок. Читать безопасно, писать нет, а у вас уже
-есть рабочий путь через ICOM.
+**Caution:** `20.00`-like parameters and anything that changes levels and
+limiters are writes to the module. Reading is safe, writing is not — and you
+already have a working path via ICOM.
 
 ---
 
-## Как воспроизвести разбор
+## How to Reproduce the Analysis
 
 ```bash
 cd ~/Work/Develop/BMW/BimmerDaten
@@ -196,14 +201,14 @@ python3 - <<'EOF'
 import sys; sys.path.insert(0,'.')
 from daten_parser import parse_trc, detect_module_from_trc
 D = ".../BMW SP-Daten 69.0/E89/daten"
-trc = parse_trc("путь/к/FSW_PSW.TRC")
+trc = parse_trc("path/to/FSW_PSW.TRC")
 for f, r in detect_module_from_trc(set(trc.keys()), D, ""):
     print(f, f"{r*100:.1f}%")
 EOF
 ```
 
-Парсер шумит в stderr на части посторонних файлов — это не мешает, вывод
-берётся из stdout.
+The parser emits noise on stderr for some unrelated files — this does not
+affect anything; output is taken from stdout.
 
-Словари имён: `SWTFSW03.dat` (функции) и `SWTPSW03.dat` (значения) в том же
-каталоге `daten`.
+Name dictionaries: `SWTFSW03.dat` (functions) and `SWTPSW03.dat` (values) in
+the same `daten` directory.

@@ -1,46 +1,46 @@
 # BMW Kombi Firmware Patcher (`kombi_patcher.py`)
 
-Сборка пропатченного образа для щитка приборов BMW E90 (Fujitsu MB90F395HA, F2MC-16LX).
+Builds a patched firmware image for the BMW E90 instrument cluster (Fujitsu MB90F395HA, F2MC-16LX).
 
 ---
 
-## 1. Назначение
+## 1. Purpose
 
-Скрипт [`kombi_patcher.py`](kombi_patcher.py) берёт заводской образ SP-Daten (`.0pa`) или
-считанный с чипа дамп (`.bin`, 512 КБ с базы `0xF80000`), накладывает **только проверенные
-разбором** патчи и пишет бинарный образ на 512 КБ.
+[`kombi_patcher.py`](kombi_patcher.py) takes a factory SP-Daten image (`.0pa`) or a
+chip dump (`.bin`, 512 KB starting at `0xF80000`), applies **only patches verified
+by disassembly**, and writes a 512 KB binary image.
 
-Перед записью каждый патч сверяет исходные байты по всем адресам, которые трогает или от
-которых зависит. Если хоть один байт не совпал (другой образ, уже пропатченный образ) —
-ничего не пишется, выходной файл не создаётся, код возврата 1.
-
----
-
-## 2. Патчи
-
-1. **Температура ОЖ на BC-дисплее (режим 0)** — только образ `9213308A` (DKOML2).
-   * `0xFE996C`: `57 10 16 F1` → `63 F0 9F FB` (`JMPP 0xFB9FF0`) — начало дефолт-обработчика
-     режима 0 диспетчера `0xFE979E`.
-   * `0xFB9FF0`: 35 байт обработчика в стёртой области (`0xFF`): `[0x413A] − 48` → °C × 10,
-     «нет данных» → `0xFFFE`, выход `JMPP 0xFE99A5`.
-   * Байты и обоснование — [`docs/research/HANDOFF.md`](../../docs/research/HANDOFF.md),
-     раздел «Итоговые байты обработчика»; проверка исполнением — `tools/re/f2mc_mini_emu.py`;
-     тест — `tests/patcher/test_kombi_patcher.py`.
-   * На железе ещё не проверялся.
-
-Модули раннего черновика (8 передач, shift-light на ACC, телеметрия, needle sweep) удалены
-2026-10-24: в shift-light и телеметрии байты не являются валидным кодом F2MC-16LX, needle
-sweep на `9283870A` ничего не меняет, а на других образах бьёт посреди инструкции, у 8 передач
-механика подтверждена только на `9283870A`, а смысл значения — нет. Разбор — HANDOFF.md,
-раздел «2026-10-24: аудит kombi_patcher.py».
+Before writing, every patch checks the original bytes at every address it modifies or
+depends on. If even a single byte does not match (different image, already patched
+image), nothing is written, no output file is created, and the exit code is 1.
 
 ---
 
-## 3. Команды запуска
+## 2. Patches
+
+1. **Coolant temperature on the BC display (mode 0)** — `9213308A` (DKOML2) only.
+   * `0xFE996C`: `57 10 16 F1` → `63 F0 9F FB` (`JMPP 0xFB9FF0`) — entry of the default
+     mode 0 handler in dispatcher `0xFE979E`.
+   * `0xFB9FF0`: 35-byte handler in erased area (`0xFF`): `[0x413A] − 48` → °C × 10,
+     "no data" → `0xFFFE`, exits via `JMPP 0xFE99A5`.
+   * Bytes and rationale — [`docs/research/HANDOFF.md`](../../docs/research/HANDOFF.md),
+     section "Final handler bytes"; execution check — `tools/re/f2mc_mini_emu.py`;
+     test — `tests/patcher/test_kombi_patcher.py`.
+   * Not yet tested on hardware.
+
+Early draft modules (8-speed gear display, shift-light on ACC, telemetry, needle sweep) were
+removed on 2026-10-24: shift-light and telemetry do not contain valid F2MC-16LX code, needle
+sweep changes nothing on `9283870A` and corrupts the middle of an instruction on other images,
+and for 8-speed gear display only the mechanics on `9283870A` are confirmed while the meaning
+of the value is not. Analysis — HANDOFF.md, section "2026-10-24: kombi_patcher.py audit".
+
+---
+
+## 3. Usage
 
 ```bash
 python3 tools/patcher/kombi_patcher.py -i local-firmware/9213308A.0pa -o kombi_custom_firmware.bin
 ```
 
-Выходной файл — ровно 524 288 байт (512 КБ), образ для UART-программатора
+The output file is exactly 524,288 bytes (512 KB), ready for the UART flasher
 (`tools/fujitsu_uart_flasher/`).

@@ -1,187 +1,189 @@
-# Компоненты и работа с ними
+# Components and How to Work With Them
 
-Справка по закупленным модулям: назначение, подводные камни, статус в
-проекте. Полная распайка — в [wiring.md](wiring.md), корпус — в
+Reference for the purchased modules: purpose, pitfalls, and status in the
+project. Full wiring is in [wiring.md](wiring.md), enclosure in
 [enclosure.md](enclosure.md).
 
-Машина: **BMW E90 318i, 2011 (LCI), N46B20 бензин, АКПП ZF 6HP19.**
+Car: **BMW E90 318i, 2011 (LCI), N46B20 petrol, ZF 6HP19 automatic transmission.**
 
-| Компонент | Кол-во | Ножка | В сборке |
+| Component | Qty | Pin | In build |
 |---|---|---|---|
-| Arduino Nano V3.0 TYPE-C, CH340 | 1 | — | да |
-| MCP2515 + TJA1050, CAN | 1 | D10 CS, D2 INT, SPI | да |
-| OLED 0.96″ 128×64 I2C, жёлто-синий | 1 | A4 SDA, A5 SCL | да |
-| Mini360, DC-DC | 2 | — | используется 1 |
-| WS2812B, адресный светодиод | 5 | D6 | используется 1 |
-| KY-006, пассивный зуммер | 1 | D9 | да |
-| TTP-223, сенсорная кнопка | 4 | D3 (резерв) | нет, задел |
-| BME280 | 0 | A4/A5 | не куплен |
-| PLS-40, DuPont | — | — | межблочка |
+| Arduino Nano V3.0 TYPE-C, CH340 | 1 | — | yes |
+| MCP2515 + TJA1050, CAN | 1 | D10 CS, D2 INT, SPI | yes |
+| OLED 0.96″ 128×64 I2C, yellow-blue | 1 | A4 SDA, A5 SCL | yes |
+| Mini360, DC-DC | 2 | — | 1 used |
+| WS2812B, addressable LED | 5 | D6 | 1 used |
+| KY-006, passive buzzer | 1 | D9 | yes |
+| TTP-223, capacitive touch button | 4 | D3 (reserve) | no, future |
+| BME280 | 0 | A4/A5 | not purchased |
+| PLS-40, DuPont | — | — | interconnects |
 
 ---
 
 ## Arduino Nano V3.0 TYPE-C, CH340
 
-**Загрузчик новый.** Плата с USB-C и CH340 — это почти всегда Optiboot,
-отсюда `board = nanoatmega328new` в `platformio.ini`. Со старым
-`nanoatmega328` прошивка не зальётся: не совпадёт скорость загрузчика.
+**New bootloader.** A board with USB-C and CH340 is almost always Optiboot,
+hence `board = nanoatmega328new` in `platformio.ini`. With the old
+`nanoatmega328`, firmware will not upload: bootloader baud rates do not match.
 
-Это же делает безопасным сторожевой таймер: Optiboot сбрасывает флаг `WDRF`
-при старте. Со старым загрузчиком первое срабатывание `wdt_enable()` загоняло
-плату в бесконечную перезагрузку, и спасал только программатор.
+This also makes the watchdog timer safe: Optiboot clears the `WDRF` flag on
+startup. With the old bootloader, the first trigger of `wdt_enable()` sent the
+board into an infinite reboot loop, recoverable only with an ISP programmer.
 
-**Драйвер CH340.** Если порт не появляется в `ls /dev/cu.*`:
+**CH340 driver.** If the port does not appear in `ls /dev/cu.*`:
 
 ```bash
 brew install --cask wch-ch34x-usb-serial-driver
 ```
 
-**Питание.** Готовые 5 В подаются на вывод `5V`, **не на `VIN`**: `VIN` идёт
-через встроенный стабилизатор, рассчитанный на 7–12 В, и от пяти вольт на
-выходе получится три с половиной.
+**Power.** Regulated 5 V goes to the `5V` pin, **not `VIN`**: `VIN` feeds the
+onboard linear regulator rated for 7–12 V, so feeding five volts yields roughly
+3.5 V on the output.
 
-**USB и внешнее питание одновременно не подключать.** На клонах линия
-USB-питания и вывод `5V` связаны без развязки, два источника начинают
-бороться.
+**Do not connect USB and external power at the same time.** On clones, the USB
+power rail and the `5V` pin are tied together without isolation, so the two
+supplies fight each other.
 
-**Память — главный ограничитель проекта.** 32 КБ флеша (30720 доступно) и
-2 КБ RAM. Текущее состояние: флеш 76 %, RAM 72 %. Замеренная стоимость:
-FastLED 3018 байт, печать `float` 758 байт, крупный шрифт 402 байта.
-Расширить память внешним модулем **нельзя** — ATmega328P гарвардский и
-выполняет код только из внутренней флеш-памяти.
+**Memory is the main project constraint.** 32 KB flash (30720 usable) and 2 KB
+RAM. Current state: flash 76%, RAM 72%. Measured costs: FastLED 3018 bytes,
+printing `float` 758 bytes, large font 402 bytes. Memory **cannot** be expanded
+with an external module — ATmega328P is Harvard architecture and executes code
+only from internal flash.
 
 ---
 
 ## MCP2515 + TJA1050
 
-**Проверьте кварц.** На банке рядом с чипом написано `8.000` или `16.000`.
-В `platformio.ini` стоит `-D MCP2515_CRYSTAL_MHZ=8`. При неверном значении
-тайминги бит-рейта считаются неправильно, и шина либо не поднимется, либо
-будет сыпать мусором. Причина номер один, по которой «ничего не работает».
+**Check the crystal.** The metal can next to the chip is marked `8.000` or
+`16.000`. `platformio.ini` sets `-D MCP2515_CRYSTAL_MHZ=8`. With the wrong
+value, bitrate timings are calculated incorrectly, and the bus either fails to
+come up or spits out garbage. Reason number one why "nothing works".
 
-**Терминатор 120 Ом надо выпаять.** Плата приходит с резистором между CAN H
-и CAN L. Он нужен при построении шины с нуля и вреден при подключении к
-готовой: у машины уже есть два своих терминатора, суммарно 60 Ом, и третий
-опускает сопротивление до 40. Симптом коварный — работает «через раз».
-Проверяется мультиметром на обесточенном модуле.
+**Desolder the 120 Ohm terminator.** The board ships with a resistor between
+CAN H and CAN L. It is needed when building a bus from scratch and harmful when
+tapping an existing one: the car already has its own two terminators totaling
+60 Ohm, and a third drops resistance to 40. The symptom is sneaky — it works
+intermittently. Check with a multimeter on an unpowered module.
 
-**Питание 5 В.** Трансиверу TJA1050 нужны именно пять вольт.
+**5 V power.** The TJA1050 transceiver specifically requires five volts.
 
-**Библиотека хочет `unsigned long`.** `readMsgBuf(INT32U *id, ...)`, где
-`INT32U` это `unsigned long`. На AVR совпадает с `uint32_t`, поэтому
-собирается, но IntelliSense ругается, а на STM32 и ESP32 это станет
-настоящей ошибкой. Во всех вызовах переменная объявлена как `unsigned long`.
+**The library wants `unsigned long`.** `readMsgBuf(INT32U *id, ...)`, where
+`INT32U` is `unsigned long`. On AVR it matches `uint32_t`, so it compiles, but
+IntelliSense complains, and on STM32 and ESP32 it becomes a real error. In all
+calls the variable is declared as `unsigned long`.
 
-**Фильтры обязательны.** PT-CAN даёт 1500–2000 кадров в секунду, у MCP2515
-два приёмных буфера. Без фильтров кадры теряются **молча**. Настроены маски
-`0x7FF` и все шесть фильтров; занято четыре, два дублируют последний, потому
-что пустой фильтр пропускает всё подряд.
+**Filters are mandatory.** PT-CAN produces 1500–2000 frames per second, and the
+MCP2515 has two receive buffers. Without filters, frames are dropped
+**silently**. Masks are set to `0x7FF` and all six filters are configured; four
+are used and two duplicate the last one because an empty filter lets everything
+through.
 
 ---
 
-## OLED 0.96″ 128×64, жёлто-синий
+## OLED 0.96″ 128×64, Yellow-Blue
 
-Контроллер **SSD1306**, адрес `0x3C`. Библиотека U8g2 в **page-режиме**:
-буфер 128 байт вместо 1024, полнокадровый на Nano не помещается.
+**SSD1306** controller, address `0x3C`. U8g2 library in **page mode**:
+128-byte buffer instead of 1024; full-frame does not fit on a Nano.
 
-**Двухцветность физическая.** Верхние 16 строк из 64 всегда жёлтые, ниже
-синие, границу не подвинуть. Вёрстка это учитывает: жёлтая полоса — статус и
-тревоги, данные целиком ниже строки 16. Крупный шрифт без учёта границы
-разрезается пополам и выглядит как брак.
+**The dual-color split is physical.** The top 16 rows out of 64 are always
+yellow, below that blue, and the boundary cannot be moved. The layout accounts
+for this: the yellow strip is status and alarms, data sits completely below row
+16. A large font placed without regard to the boundary gets sliced in half and
+looks defective.
 
-**Активная зона смещена.** Стекло 27 × 27 мм, светящиеся 21.7 × 10.9 мм — не
-по центру платы. Перед моделированием корпуса промерьте штангенциркулем от
-края платы до края свечения по обеим осям.
+**The active area is offset.** The glass is 27 × 27 mm, the lit area is
+21.7 × 10.9 mm — not centered on the PCB. Before modeling the enclosure,
+measure with calipers from the PCB edge to the lit edge along both axes.
 
-**Провода паять напрямую, без гребёнки.** Штыревой разъём добавляет около
-10 мм высоты, которых в корпусе нет.
+**Solder wires directly, no pin headers.** A male header adds roughly 10 mm of
+height that the enclosure does not have.
 
-**В наборах `logisoso*_tn` только цифры.** Точки и минуса там может не
-оказаться, поэтому крупно рисуется целая часть, а хвост (`C`, `.1V`) —
-мелким шрифтом; минус рисуется прямоугольником вручную.
+**`logisoso*_tn` fonts contain digits only.** A decimal point or minus sign may
+be missing there, so the integer part is drawn large and the tail (`C`, `.1V`)
+in a small font; the minus sign is drawn manually as a rectangle.
 
 ---
 
 ## Mini360
 
-**Настраивать до подключения нагрузки.** Подать 12 В, выставить
-подстроечником 5.0 В по мультиметру, и только потом подключать Arduino. При
-обратном порядке на выходе может оказаться входное напряжение, и Nano вместе
-с дисплеем уходит в утиль за секунду.
+**Adjust before connecting the load.** Apply 12 V, set the trimpot to 5.0 V
+using a multimeter, and only then connect the Arduino. Doing it in reverse may
+put the input voltage on the output, frying the Nano and display in a second.
 
-Предел 1.8 А при нашем потреблении ~60 мА — запас многократный. Из двух
-модулей используется один, второй в запасе.
+1.8 A rating against our ~60 mA draw gives ample headroom. One of the two
+modules is used; the second is a spare.
 
 ---
 
 ## WS2812B
 
-**Платите за библиотеку, а не за диоды.** FastLED стоит 3018 байт флеша
-независимо от количества; каждый диод — 3 байта RAM. Разница между одним и
-пятью — двенадцать байт. Для единственного светодиода 3 КБ расточительно;
-альтернатива — ручной бит-бэнг примерно на 100 байт, но там критичные
-тайминги.
+**You pay for the library, not the LEDs.** FastLED costs 3018 bytes of flash
+regardless of count; each LED is 3 bytes of RAM. The difference between one and
+five is twelve bytes. For a single LED, 3 KB is wasteful; the alternative is
+manual bit-banging in roughly 100 bytes, though timings are critical there.
 
-**`show()` нельзя дёргать каждый проход `loop()`.** На AVR он запрещает
-прерывания на всё время передачи. Последствия неочевидные: отстаёт `millis()`,
-на котором висит вся логика протухания данных, ломается `tone()`, страдает
-приём по I2C. Вызывается только при смене состояния.
+**`show()` must not be called on every `loop()` pass.** On AVR it disables
+interrupts for the entire transfer. Subtle consequences: `millis()` lags (which
+all data-staleness logic depends on), `tone()` breaks, and I2C reception
+suffers. Called only when the state changes.
 
-Подключается вход `DIN`, не `DOUT`. В отверстие ⌀5 над диодом стоит капнуть
-прозрачного термоклея, иначе видна точка кристалла.
+Connect `DIN`, not `DOUT`. It is worth putting a drop of clear hot glue in the
+⌀5 hole above the LED, otherwise the die dot is visible.
 
 ---
 
 ## KY-006
 
-Пассивный: питание не нужно, звук получается прямо из меандра на сигнальном
-выводе. `S` → `D9`, `−` → `GND`, средний вывод на большинстве плат не
-подключён.
+Passive: no power needed, sound comes straight from the square wave on the
+signal pin. `S` → `D9`, `−` → `GND`, and the middle pin is unconnected on most
+boards.
 
-`tone()` на AVR всегда занимает **Timer2** независимо от выбранной ноги.
-С `FastLED.show()`, который кратко запрещает прерывания, на одном диоде
-конфликт незаметен, но если услышите щелчки в писке — причина здесь.
-
----
-
-## TTP-223 — задел, в прошивке не используется
-
-**Ёмкостной: отверстие не нужно**, срабатывает сквозь пластик. В корпусе
-предусмотрена лунка под палец снаружи ⌀16 глубиной 1.8 мм — она же и
-утоньшение, под пальцем остаётся 1.2 мм.
-
-Три требования: стенку утоньшить, модуль прижать к крышке **без воздушного
-зазора**, место касания обозначить. Если не сработает — сначала проверить
-прижим, потом утоньшить до 1.0 мм, потом наклеить на пятно фольгу 12 × 12 мм.
-
-По умолчанию работает как «нажал–отпустил» с активным высоким уровнем —
-именно это ожидает `lib/Buttons`. Перемычки режимов трогать не нужно.
-
-Переключение экранов сейчас сделано **кнопкой на руле** через CAN, так что
-TTP-223 остаётся запасным вариантом.
+`tone()` on AVR always occupies **Timer2** regardless of the chosen pin. With
+`FastLED.show()`, which briefly disables interrupts, the conflict is
+unnoticeable with a single LED, but if you hear clicks in the beep, this is
+why.
 
 ---
 
-## BME280 — не куплен
+## TTP-223 — Future Provision, Not Used in Firmware
 
-Планировался под климат в салоне. Учтите: **IHKA уже меряет температуру
-салона** и отдаёт её диагностическим запросом `30 13 01`
-(`STATUS_SENSOREN_ANALOG_PORT`). Так что модуль частично дублирует штатный
-датчик — возможно, покупать и не понадобится.
+**Capacitive: no hole needed**, triggers through plastic. The enclosure has an
+exterior finger dimple ⌀16, 1.8 mm deep — it also thins the wall, leaving
+1.2 mm under the finger.
 
-Садится на ту же шину I2C, что и дисплей, адрес `0x76` или `0x77`.
-Отдельных ног не требует.
+Three requirements: thin the wall, press the module against the lid **with no
+air gap**, and mark the touch spot. If it fails to trigger, first check the
+pressure, then thin to 1.0 mm, then stick a 12 × 12 mm piece of foil onto the
+pad.
+
+By default it works as momentary active-high — exactly what `lib/Buttons`
+expects. No need to touch the mode jumpers.
+
+Screen switching is currently done via a **steering wheel button** over CAN, so
+TTP-223 stays as a fallback option.
 
 ---
 
-## Быстрые команды
+## BME280 — Not Purchased
+
+Planned for cabin climate. Note: **IHKA already measures cabin temperature**
+and returns it via diagnostic request `30 13 01`
+(`STATUS_SENSOREN_ANALOG_PORT`). So the module partially duplicates the factory
+sensor — you may not need to buy one at all.
+
+It sits on the same I2C bus as the display, address `0x76` or `0x77`. Requires
+no extra pins.
+
+---
+
+## Quick Commands
 
 ```bash
 export PATH="$PATH:$HOME/.platformio/penv/bin"
 
-pio test -e native          # тесты на Mac, без железа
-pio run                     # сборка прошивки
-pio run -t upload           # прошивка
-pio run -e sniffer -t upload && pio device monitor   # разведка шины
-./sim/build.sh              # картинка экранов без железа
+pio test -e native          # tests on Mac, no hardware
+pio run                     # build firmware
+pio run -t upload           # flash firmware
+pio run -e sniffer -t upload && pio device monitor   # bus reconnaissance
+./sim/build.sh              # screen image without hardware
 ```

@@ -1,8 +1,8 @@
 #!/bin/bash
-# Собирает и запускает симулятор дисплея на хосте.
+# Builds and runs the display simulator on the host.
 #
-# Гоняет тот же lib/Screen, что и прошивка, поверх C-ядра u8g2, и пишет
-# картинку в sim/out/screens.png. Железо не нужно.
+# Runs the same lib/Screen code as the firmware on top of the u8g2 C core,
+# and writes the image to sim/out/screens.png. No hardware required.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -12,14 +12,14 @@ OUT="sim/out"
 OBJ="$OUT/u8g2_objs"
 
 if [ ! -d "$U8G2_SRC" ]; then
-  echo "U8g2 не найдена. Сначала соберите прошивку: pio run" >&2
+  echo "U8g2 not found. Build the firmware first: pio run" >&2
   exit 1
 fi
 
 mkdir -p "$OBJ"
 
-# C-ядро u8g2 компилируется один раз и кэшируется: файлов там больше сотни,
-# и таблицы шрифтов собираются заметно дольше всего остального.
+# The u8g2 C core is compiled once and cached: there are over a hundred files,
+# and the font tables take noticeably longer to compile than everything else.
 if [ ! -f "$OBJ/.stamp" ]; then
   echo "compiling u8g2 core (once)..."
   for f in "$U8G2_SRC"/clib/*.c; do
@@ -36,7 +36,7 @@ c++ -std=c++17 -O1 -Wall \
 
 "$OUT/sim" "$OUT/screens.bmp"
 
-# BMP пишется вручную, чтобы не тащить зависимости; PNG удобнее смотреть.
+# BMP is written by hand to avoid dependencies; PNG is easier to view.
 if command -v sips >/dev/null 2>&1; then
   sips -s format png "$OUT/screens.bmp" --out "$OUT/screens.png" >/dev/null
   rm -f "$OUT/screens.bmp"

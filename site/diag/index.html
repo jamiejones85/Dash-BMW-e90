@@ -225,8 +225,8 @@
     });
   }
 
-  // Отправить телеграмму и дождаться ответа блока. Эхо собственной посылки
-  // (его возвращают «умные» кабели) пропускается; 7F xx 78 продлевает ожидание.
+  // Send a telegram and wait for the module's response. Echoes of our own
+  // transmission (returned by "smart" cables) are skipped; 7F xx 78 extends the timeout.
   async function transact(target, data) {
     var tel = B.buildTelegram(target, data);
     rx.length = 0;

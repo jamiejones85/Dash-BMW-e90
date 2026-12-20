@@ -1,13 +1,13 @@
-// Переключатель языка RU/EN. Подключается синхронно в <head>, чтобы язык
-// выставился до первой отрисовки. Тексты обоих языков лежат в разметке
-// рядом (<span lang="ru">…</span><span lang="en">…</span>), CSS прячет
-// неактивный. Выбор хранится в localStorage под тем же ключом, что слушает
-// эмулятор в iframe — он переключается вместе со страницей.
+// RU/EN language switcher. Loaded synchronously in <head> so the language is
+// set before the first paint. Both languages sit side by side in the markup
+// (<span lang="ru">…</span><span lang="en">…</span>); CSS hides the inactive
+// one. The choice is stored in localStorage under the same key that the
+// embedded emulator iframe listens to, so it switches along with the page.
 (function () {
   'use strict';
   var KEY = 'dash-bmw-lang';
 
-  // Ссылка на страницу приёма донатов. Пустая строка — кнопка не показывается.
+  // Link to the donations page. Empty string hides the button.
   var SUPPORT_URL = '';
 
   function initial() {

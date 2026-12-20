@@ -8,11 +8,11 @@ extend-exclude = [
 ]
 
 [tool.ruff.lint]
-# Держим набор узким: реверс-инжиниринговые скрипты написаны в разных стилях
-# (в т.ч. однобуквенные имена для адресов/байт), ловим только реальные баги.
+# Keep the rule set narrow: reverse-engineering scripts are written in mixed styles
+# (including single-letter names for addresses/bytes), so catch only real bugs.
 select = ["E", "F", "W"]
 ignore = [
-    "E501",  # длина строки — не критично для скриптов с таблицами опкодов
+    "E501",  # line length — not critical for scripts with opcode tables
 ]
 
 [tool.pytest.ini_options]

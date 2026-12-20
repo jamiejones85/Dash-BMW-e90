@@ -2,25 +2,25 @@
 
 #include <stdint.h>
 
-// Декодер широковещательных кадров K-CAN (100 кбит/с) для E90.
+// Broadcast frame decoder for E90 K-CAN (100 kbit/s).
 //
-// В отличие от диагностической шины, здесь ничего запрашивать не нужно:
-// блоки сами постоянно вещают. Чистая логика без Arduino — тестируется
-// на хосте реальными кадрами из захватов.
+// Unlike the diagnostic bus, nothing needs to be requested here: ECUs broadcast
+// continuously on their own. Pure logic without Arduino — tested on the host
+// using real frames from captures.
 //
-// ИСТОЧНИК ОПРЕДЕЛЕНИЙ: bmw_e9x_e8x1_merged.dbc из репозитория
-// DBC-mega-merge. Все сигналы ниже подтверждены захватами с живой машины
-// и HIL-стенда, а не выведены из общих соображений.
+// DEFINITION SOURCE: bmw_e9x_e8x1_merged.dbc from the DBC-mega-merge
+// repository. All signals below are confirmed by live-car captures and an HIL
+// test bench, not guessed from first principles.
 
 namespace kcan {
 
-static const uint32_t ID_ENGINE_DATA = 0x1D0;  // DME: температуры ОЖ и масла
-static const uint32_t ID_FUEL_LEVEL = 0x349;   // Gate1: датчики баков, литры
-static const uint32_t ID_BATTERY = 0x3B4;      // DME: напряжение бортсети
-static const uint32_t ID_OUTSIDE_TEMP = 0x2CA; // Kombi: забортная температура
+static const uint32_t ID_ENGINE_DATA = 0x1D0;  // DME: coolant and oil temps
+static const uint32_t ID_FUEL_LEVEL = 0x349;   // Gate1: tank sensors, liters
+static const uint32_t ID_BATTERY = 0x3B4;      // DME: battery/system voltage
+static const uint32_t ID_OUTSIDE_TEMP = 0x2CA; // Kombi: outside temperature
 
-// Масло двигателя: на дизелях N47 байт всегда 0xFF — сигнал не выведен
-// на K-CAN. Это не ошибка чтения, а отсутствие данных.
+// Engine oil: on N47 diesels this byte is always 0xFF — the signal is not
+// broadcast on K-CAN. This is missing data, not a read error.
 static const uint8_t OIL_TEMP_ABSENT = 0xFF;
 
 }  // namespace kcan
@@ -28,9 +28,9 @@ static const uint8_t OIL_TEMP_ABSENT = 0xFF;
 struct KCanData {
   int16_t coolant_c = 0;
   int16_t oil_c = 0;
-  int16_t outside_c_x10 = 0;   // десятые доли °C
+  int16_t outside_c_x10 = 0;   // tenths of °C
   uint16_t volts_mv = 0;
-  uint16_t fuel_left_l_x10 = 0;   // десятые доли литра
+  uint16_t fuel_left_l_x10 = 0;   // tenths of a liter
   uint16_t fuel_right_l_x10 = 0;
 
   uint32_t coolant_ms = 0;
@@ -42,12 +42,12 @@ struct KCanData {
 
 class KCan {
  public:
-  // Все перечисленные кадры вещаются чаще, чем раз в секунду.
+  // All listed frames broadcast faster than once per second.
   static const uint32_t STALE_MS = 2000;
 
   void reset();
 
-  // true, если кадр распознан и что-то обновилось.
+  // true if the frame was recognized and something was updated.
   bool apply(uint32_t id, const uint8_t* d, uint8_t len, uint32_t now_ms);
 
   const KCanData& data() const { return d_; }
